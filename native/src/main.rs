@@ -41,6 +41,7 @@ mod session_state;
 #[cfg(feature = "desktop")]
 mod sky;
 mod surface;
+mod tick;
 mod trial;
 mod vehicle;
 #[cfg(feature = "desktop")]

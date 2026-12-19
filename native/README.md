@@ -1,6 +1,6 @@
 # MAL-E CNS Circuit Lab per Windows nativo
 
-Build di sviluppo della 5.7.1 per Windows x64. Il portable gira offline senza Electron, WebView2, Node o server locale. La finestra, l’interfaccia Bevy, i solutori neurali V2–V5, la geometria della pista, la fisica, il calcolo delle ricompense, la classifica degli agenti, l’ottimizzatore diagonale, il generatore casuale, il cronometraggio del confronto e la gestione dei salvataggi usano Rust. QuickJS resta incorporato per il ciclo delle auto, la composizione del punteggio, la riproduzione e il ricambio delle generazioni e il supporto a date storiche dei salvataggi.
+Build di sviluppo della 5.7.1 per Windows x64. Il portable gira offline senza Electron, WebView2, Node o server locale. La finestra, l’interfaccia Bevy, i solutori neurali V2–V5, la geometria della pista, la fisica, il calcolo delle ricompense, la classifica degli agenti, l’ottimizzatore diagonale, il generatore casuale, il cronometraggio del confronto e la gestione dei salvataggi usano Rust. Rust scandisce i passi fisici a 60 Hz, aggiorna i comandi e registra la conclusione delle prove prima del cambio di generazione. QuickJS resta incorporato per lo stato degli agenti, le funzioni di collegamento, la composizione del punteggio, la riproduzione e il ricambio delle generazioni e il supporto a date storiche dei salvataggi.
 
 ## Guida
 

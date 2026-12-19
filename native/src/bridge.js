@@ -4,8 +4,8 @@
   const circuits = JSON.parse(nativeCircuits);
   const base = JSON.parse(nativeReducedGraph);
   let sim;
-  let trialDone = false;
   let inspectionId = null;
+  let observedId = 0;
   let gpu = { state: 'cpu', adapter: null, dispatches: 0, error: null };
   let gpuReset = true;
 
@@ -27,7 +27,7 @@
     return sim.cars.reduce((best, car) => {
       if (!best || (car.alive && !best.alive)) return car;
       return car.alive === best.alive && FlySim.compareAgents(car, best) < 0 ? car : best;
-    }, null);
+    }, sim.cars[inspectionId ?? observedId] ?? null);
   }
 
   function gpuFrame(selected, readOnly) {
@@ -64,12 +64,11 @@
     return agents;
   }
 
-  function tick() {
-    const generation = sim.generation;
-    let overrides = null;
-    if (sim.ticks % sim.neuralInterval === 0 && (gpu.state === 'active' || gpu.state === 'waiting')) {
+  globalThis.nativeResetBatch = () => { gpuReset = true; };
+  globalThis.nativeGpuBatch = () => {
+    if (gpu.state === 'active' || gpu.state === 'waiting') {
       try {
-        overrides = gpuFrame(inspectionId ?? leaderCar().id, false);
+        return gpuFrame(inspectionId ?? leaderCar().id, false);
       } catch (error) {
         gpu.error = String(error.message || error);
         gpu.state = 'fallback';
@@ -79,9 +78,8 @@
         nativeGpuReset();
       }
     }
-    sim.tick(overrides, Boolean(overrides));
-    if (sim.generation !== generation) gpuReset = true;
-  }
+    return null;
+  };
 
   function source(modelId) {
     if (models.has(modelId)) return models.get(modelId);
@@ -118,6 +116,7 @@
   function snapshot() {
     const leader = leaderCar();
     const viewCar = sim.cars[inspectionId] ?? leader;
+    observedId = viewCar.id;
     const track = sim.track, terrain = MaleCNSVehicle.Terrain.forTrack(track);
     const rays = FlySim.sensorDistances(track, viewCar), scale = track.pixelsPerMeter || 1;
     const point = (x, z) => [x, (terrain.sample(x, z).height + .52) * scale, z];
@@ -198,8 +197,8 @@
     sim = new FlySim.Simulation(source(modelId), { modelId, circuitId, circuits, population, seed,mutation });
     sim.mode = mode;
     configureGpu(sim, mode);
-    trialDone = false;
     inspectionId = null;
+    observedId = 0;
     return circuit();
   };
   globalThis.nativeStartActor = (text, params, generation, previous) => {
@@ -220,32 +219,13 @@
     sim.motorDecoder = nativeActorDrive;
     sim.running = true;
     inspectionId = null;
-    trialDone = false;
-    sim.onTrialTick = null;
+    observedId = 0;
   };
   globalThis.nativeActorResults = () => JSON.stringify(sim.cars.map(car => ({
     agentId:car.id, safe: FlySim.isSafeLearningOutcome(car) && !car.diagnosticVehicle,
     laps:car.laps, reason:car.reason || '', progressMeters:car.bestProgress / (sim.track.pixelsPerMeter || 1),
     fitness:car.fitness, lapTimes:car.lapTimes,
   })));
-  globalThis.nativeTrackTrial = () => {
-    trialDone = false;
-    const packet = new Float64Array(sim.cars.length * 8);
-    sim.onTrialTick = state => {
-      if (trialDone) return;
-      for (let index = 0; index < state.cars.length; ++index) {
-        const car = state.cars[index];
-        const flags = Number(car.alive) | (Number(Boolean(car.diagnosticVehicle)) << 1)
-          | (Number(car.reason === 'limite 2 giri') << 2);
-        const offset = index * 8;
-        packet.set([car.id, flags, car.laps, car.bestProgress, car.lapTimes[0],
-          car.lapTimes[1], car.lastLapStartTime, car.lapTimes.length], offset);
-      }
-      trialDone = nativeTrialObserve(state.generation, state.elapsed,
-        state.track.pixelsPerMeter || 1, Boolean(state.motorDecoder), packet);
-    };
-    return sim.generation;
-  };
   globalThis.nativeAtlasGraph = () => {
     const g = sim.graph;
     FlySim.ensureLearning(g);
@@ -266,7 +246,10 @@
     }
     return [activity, FlySim.synapticGains(g, car.genome)];
   };
-  globalThis.nativeRaySelection = carId => { inspectionId = carId >= 0 ? carId : null; };
+  globalThis.nativeRaySelection = carId => {
+    inspectionId = carId >= 0 ? carId : null;
+    if (inspectionId !== null) observedId = inspectionId;
+  };
   globalThis.nativeInspect = carId => {
     const car = sim.cars[carId];
     const v = MaleCNSVehicle.telemetry(car.vehicle, true);
@@ -305,10 +288,6 @@
   };
   globalThis.nativeTrack = circuit;
   globalThis.nativeSnapshot = snapshot;
-  globalThis.nativeAdvance = ticks => {
-    for (let i = 0; i < ticks && sim.running && !trialDone; i++) tick();
-    return snapshot();
-  };
   globalThis.nativeMutation = value => { sim.mutation = value; };
   globalThis.nativeEvolve = () => {
     if (sim.mode !== 'connectome') throw Error('Evoluzione non disponibile durante la diagnostica.');
@@ -324,7 +303,7 @@
     sim = next;
     configureGpu(sim, 'connectome');
     inspectionId = null;
-    trialDone = false;
+    observedId = 0;
   };
 
   globalThis.nativeCanParseDate = value => Number.isFinite(Date.parse(value));

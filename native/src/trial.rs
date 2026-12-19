@@ -1,5 +1,5 @@
 use crate::engine::{TrialHit, TrialProgress};
-use rquickjs::{Ctx, Error, Function, Result, TypedArray};
+use rquickjs::{Array, Error, Object, Result};
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
 pub type Shared = Rc<RefCell<Option<Tracker>>>;
@@ -20,21 +20,6 @@ struct Agent {
 }
 
 impl Agent {
-    fn from_row(row: &[f64; 8]) -> Self {
-        let flags = row[1] as u8;
-        Self {
-            id: row[0] as usize,
-            alive: flags & 1 != 0,
-            diagnostic: flags & 2 != 0,
-            completed: flags & 4 != 0,
-            laps: row[2] as u32,
-            progress: row[3],
-            lap_times: [row[4], row[5]],
-            last_crossing: row[6],
-            timed_laps: row[7] as u32,
-        }
-    }
-
     fn valid_two_laps(self) -> bool {
         self.laps == 2
             && self.completed
@@ -157,46 +142,63 @@ impl Tracker {
     }
 }
 
-pub fn install(ctx: Ctx<'_>, state: Shared) -> Result<()> {
-    let observe =
-        move |generation: u64, elapsed: f64, scale: f64, actor: bool, packet: TypedArray<f64>| {
-            // The source array stays rooted in this worker until the callback returns.
-            let packet = unsafe { packet.as_slice() };
-            let (rows, rest) = packet.as_chunks::<8>();
-            if rows.is_empty()
-                || rows.len() > AGENT_LIMIT
-                || !rest.is_empty()
-                || !scale.is_finite()
-                || scale <= 0.
-            {
-                return Err(Error::new_from_js_message(
-                    "Float64Array",
-                    "TrialTracker",
-                    "Telemetria del confronto non valida",
-                ));
-            }
-            let mut slot = state.borrow_mut();
-            let Some(trial) = slot.as_mut() else {
-                return Ok(false);
-            };
-            let clock = trial
-                .clock
-                .as_ref()
-                .map(|clock| (clock.started, clock.offset, clock.limit));
-            let tick = Tick {
+impl Tracker {
+    pub fn record(
+        &mut self,
+        cars: &Array<'_>,
+        generation: u64,
+        elapsed: f64,
+        scale: f64,
+        actor: bool,
+    ) -> Result<bool> {
+        if cars.is_empty() || cars.len() > AGENT_LIMIT || !scale.is_finite() || scale <= 0. {
+            return Err(Error::new_from_js_message(
+                "Array",
+                "TrialTracker",
+                "Telemetria del confronto non valida",
+            ));
+        }
+        let mut agents = Vec::with_capacity(cars.len());
+        for entry in cars.iter::<Object>() {
+            let car = entry?;
+            let times: Array = car.get("lapTimes")?;
+            agents.push(Agent {
+                id: car.get("id")?,
+                alive: car.get("alive")?,
+                diagnostic: car
+                    .get::<_, Option<bool>>("diagnosticVehicle")?
+                    .unwrap_or(false),
+                completed: car.get::<_, Option<String>>("reason")?.as_deref()
+                    == Some("limite 2 giri"),
+                laps: car.get("laps")?,
+                progress: car.get("bestProgress")?,
+                lap_times: [
+                    times.get::<Option<f64>>(0)?.unwrap_or(f64::NAN),
+                    times.get::<Option<f64>>(1)?.unwrap_or(f64::NAN),
+                ],
+                timed_laps: times.len() as u32,
+                last_crossing: car.get("lastLapStartTime")?,
+            });
+        }
+        let clock = self
+            .clock
+            .as_ref()
+            .map(|clock| (clock.started, clock.offset, clock.limit));
+        Ok(self.observe(
+            Tick {
                 generation,
                 elapsed,
                 scale,
                 actor,
-            };
-            Ok(trial.observe(tick, rows.iter().map(Agent::from_row), || {
+            },
+            agents.into_iter(),
+            || {
                 clock.map_or((0., 0.), |(start, offset, limit)| {
                     (offset + start.elapsed().as_secs_f64(), limit)
                 })
-            }))
-        };
-    let globals = ctx.globals();
-    globals.set("nativeTrialObserve", Function::new(ctx.clone(), observe)?)
+            },
+        ))
+    }
 }
 
 #[cfg(test)]

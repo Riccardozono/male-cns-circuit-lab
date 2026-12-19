@@ -313,7 +313,7 @@ impl Engine {
     #[cfg(feature = "desktop")]
     pub fn track_two_laps(&self) -> Result<()> {
         let generation = self.context.with(|ctx| -> Result<u64> {
-            ctx.eval::<u64, _>("nativeTrackTrial()")
+            ctx.eval::<u64, _>("nativeCurrentSimulation().generation")
                 .catch(&ctx)
                 .map_err(|error| error.to_string().into())
         })?;
@@ -354,7 +354,6 @@ impl Engine {
             globals.set("nativeFullMetadata", FULL_METADATA)?;
             globals.set("nativeV3GraphBuilder", profile.graph_builder())?;
             globals.set("nativeLoadFullBytes", Function::new(ctx.clone(), full_bytes)?)?;
-            crate::trial::install(ctx.clone(), trial.clone())?;
             globals.set("MaleCNSNativeRng", Function::new(ctx.clone(), crate::random::create)?)?;
             globals.set("nativeVehicleAdvance", Function::new(ctx.clone(), crate::vehicle::advance)?)?;
             crate::reward::install(ctx.clone())?;
@@ -533,10 +532,8 @@ impl Engine {
             trial.begin_batch(wall_seconds, limit_seconds);
         }
         let frame = self.context.with(|ctx| {
-            let advance: Function = ctx.globals().get("nativeAdvance")?;
             decode(
-                advance
-                    .call((ticks,))
+                crate::tick::advance(ctx.clone(), ticks, self.trial.borrow_mut().as_mut())
                     .catch(&ctx)
                     .map_err(|err| err.to_string())?,
             )
@@ -800,4 +797,28 @@ impl Engine {
                 .map_err(|err| err.to_string().into())
         })
     }
+}
+
+#[cfg(all(test, feature = "desktop"))]
+#[test]
+fn automatic_view_keeps_an_exact_tie_but_replaces_a_retired_car() -> Result<()> {
+    let engine = Engine::new()?;
+    let setup = Setup {
+        model: "v2".into(),
+        population: 4,
+        ..Setup::default()
+    };
+    engine.start(&setup)?;
+    engine.context.with(|ctx| ctx.eval::<(), _>(
+        "const grid = nativeCurrentSimulation().cars; for (const car of grid) Object.assign(car, grid[0], {id:car.id});"
+    ))?;
+    engine.ray_selection(Some(2))?;
+    engine.ray_selection(None)?;
+    let frame = engine.snapshot()?;
+    assert_eq!((frame.leader, frame.ray_car), (2, 2));
+    engine
+        .context
+        .with(|ctx| ctx.eval::<(), _>("grid[2].alive = false; void 0"))?;
+    assert_ne!(engine.snapshot()?.leader, 2);
+    Ok(())
 }
