@@ -8,7 +8,13 @@ publish = false
 default = ["desktop"]
 desktop = ["dep:bevy", "dep:rfd", "dep:flate2", "dep:wgpu", "dep:pollster", "dep:bytemuck"]
 
+[workspace]
+members = ["core"]
+default-members = [".", "core"]
+resolver = "3"
+
 [dependencies]
+circuit-core = { path = "core" }
 bevy = { version = "=0.18.1", optional = true, default-features = false, features = [
     "std", "async_executor", "bevy_winit", "multi_threaded", "bevy_log",
     "3d_bevy_render", "ui_bevy_render", "bevy_scene", "bevy_gizmos",

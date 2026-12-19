@@ -39,8 +39,11 @@ pub fn advance<'js>(ctx: Ctx<'js>, count: u32, mut trial: Option<&mut Tracker>) 
     })?;
     let gpu: Function = globals.get("nativeGpuBatch")?;
     let reset: Function = globals.get("nativeResetBatch")?;
-    let sense: Function = api.get("sense")?;
-    let physics: Function = api.get("physicsSense")?;
+    let geometry: Object = globals
+        .get::<_, Function>("MaleCNSNativeGeometry")?
+        .call((track.clone(),))?;
+    let sense: Function = geometry.get("sense")?;
+    let width: f64 = track.get("halfWidth")?;
     let step: Function = api.get("neuralStep")?;
     let external: Function = api.get("neuralStateStep")?;
     let remember: Function = globals
@@ -112,15 +115,8 @@ pub fn advance<'js>(ctx: Ctx<'js>, count: u32, mut trial: Option<&mut Tracker>) 
                             launch,
                         ))?
                     } else {
-                        let visual: Array = sense.call((track.clone(), car.clone()))?;
-                        let inertial: Array = physics.call((car.clone(), track.clone()))?;
-                        let vector: Array = visual
-                            .as_object()
-                            .get::<_, Function>("concat")?
-                            .call((This(visual.clone()), inertial.clone()))?;
-                        car.set("inputs", visual)?;
-                        car.set("physicsInputs", inertial)?;
-                        car.set("sensorVector", vector.clone())?;
+                        sense.call::<_, ()>((car.clone(), width))?;
+                        let vector: Array = car.get("sensorVector")?;
                         let mut args = rquickjs::function::Args::new(ctx.clone(), 8);
                         args.push_arg(graph.clone())?;
                         args.push_arg(brain.clone())?;

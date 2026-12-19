@@ -43,9 +43,7 @@
       for (const car of sim.cars) {
         request.gains.set(FlySim.synapticGains(g, car.genome), car.id * groupCount);
         if (!car.alive) continue;
-        car.inputs = FlySim.sense(sim.track, car);
-        car.physicsInputs = FlySim.physicsSense(car, sim.track);
-        car.sensorVector = car.inputs.concat(car.physicsInputs);
+        MaleCNSNativeGeometry(sim.track).sense(car, sim.track.halfWidth);
         const mapping = car.genome.sensorMappingVersion ?? MaleCNSLearning.LEGACY_SENSOR_MAPPING_VERSION;
         const drives = nativeLearningInputs(g, Float64Array.from(car.genome.policyWeights),
           Float64Array.from(car.sensorVector), mapping, physicsGain);

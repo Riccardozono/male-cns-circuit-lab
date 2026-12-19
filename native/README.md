@@ -2,6 +2,17 @@
 
 Build di sviluppo della 5.7.1 per Windows x64. Il portable gira offline senza Electron, WebView2, Node o server locale. La finestra, l’interfaccia Bevy, i solutori neurali V2–V5, la geometria della pista, la fisica, il calcolo delle ricompense, la classifica degli agenti, l’ottimizzatore diagonale, il generatore casuale, il cronometraggio del confronto e la gestione dei salvataggi usano Rust. Rust scandisce i passi fisici a 60 Hz, aggiorna i comandi e registra la conclusione delle prove prima del cambio di generazione. QuickJS resta incorporato per lo stato degli agenti, le funzioni di collegamento, la composizione del punteggio, la riproduzione e il ricambio delle generazioni e il supporto a date storiche dei salvataggi.
 
+## Motore Rust
+
+La libreria `native/core` esegue geometria, altimetria, 11 sensori visivi, 17 ingressi fisici, dinamica della Porsche, ricompense, generazione pseudocasuale e propagazione neurale densa e sparsa. Si compila autonomamente con Serde. Per verificare la libreria dalla radice del progetto:
+
+```powershell
+cargo test --manifest-path native/Cargo.toml -p circuit-core --locked
+cargo tree --manifest-path native/Cargo.toml -p circuit-core --locked
+```
+
+La build desktop dipende ancora da `rquickjs`. Le prove della libreria da sola non verificano il passaggio fra generazioni, la compatibilità dei salvataggi o la grafica.
+
 ## Guida
 
 Aprire `MAL-E-CNS-Circuit-Lab-native-x64.exe`. Al primo avvio la sessione parte con 16 auto V5 nel Laboratorio, in panoramica. Le impostazioni permettono di selezionare circuito, modello, camera, popolazione e mutazione. Il controllo della velocità imposta un obiettivo tra 0,5× e 30×. Il pannello mostra separatamente la velocità effettiva.
