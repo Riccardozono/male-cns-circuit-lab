@@ -14,6 +14,16 @@ pub(crate) struct SavedPool {
 }
 
 impl SavedPool {
+    pub fn generation(&self) -> Result<u64> {
+        #[derive(Deserialize)]
+        struct Header {
+            generation: f64,
+        }
+        let worker = self.workers.first().ok_or("Salvataggio privo di worker")?;
+        // decode_pool has already checked the full payload, including integral exponents.
+        Ok(serde_json::from_str::<Header>(worker.state.get())?.generation as u64)
+    }
+
     pub fn count(&self) -> usize {
         self.workers.len()
     }

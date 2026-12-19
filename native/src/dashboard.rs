@@ -45,6 +45,8 @@ pub(crate) enum Section {
     Track,
     Atlas,
     Summary,
+    HistoryRows,
+    EmptyHistory,
     Comparison,
     SystemMenu,
     Decoder,
@@ -70,7 +72,6 @@ pub(crate) enum Field {
     Pedal(usize),
     Mechanics,
     History(usize, usize),
-    Empty,
     Dataset,
     ComparisonSettings,
     ComparisonInput,
@@ -374,7 +375,20 @@ fn status_cell(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, name: &st
         })
         .with_children(|p| {
             text(p, font, name, 11., Ink::Muted, None);
-            text(p, font, "—", 17., Ink::Normal, Some(field));
+            if matches!(field, Field::Generation) {
+                p.spawn((
+                    Node {
+                        align_self: AlignSelf::Start,
+                        padding: UiRect::axes(px(15), px(3)),
+                        border_radius: BorderRadius::all(px(4)),
+                        ..row()
+                    },
+                    BackgroundColor(Color::srgb_u8(117, 53, 169)),
+                ))
+                .with_children(|p| text(p, font, "01", 17., Ink::FixedWhite, Some(field)));
+            } else {
+                text(p, font, "-", 17., Ink::Normal, Some(field));
+            }
         });
 }
 
@@ -409,6 +423,11 @@ pub fn build(mut commands: Commands, mut fonts: ResMut<Assets<Font>>, assets: Re
         root.spawn((Node{height:px(52),flex_shrink:0.,justify_content:JustifyContent::SpaceBetween,padding:UiRect::horizontal(px(24)),..row()},
             Surface::Header,BackgroundColor(WHITE))).with_children(|p|{
             p.spawn(Node{column_gap:px(14),..row()}).with_children(|p|{
+                p.spawn(Node{column_gap:px(3),align_items:AlignItems::End,..row()}).with_children(|p|{
+                    for (height,color) in [(12,NAVY),(24,RED),(18,Color::srgb_u8(232,92,66))] {
+                        p.spawn((Node{width:px(5),height:px(height),..default()},BackgroundColor(color)));
+                    }
+                });
                 text(p,&font,"MAL-E CNS",20.,Ink::Normal,None);
                 text(p,&font,"Circuit Lab 5.7.1",12.,Ink::Muted,None);
             });
@@ -487,7 +506,10 @@ pub fn build(mut commands: Commands, mut fonts: ResMut<Assets<Font>>, assets: Re
                         });
                         p.spawn((TrackCanvas,Node{flex_grow:1.,width:percent(100),overflow:Overflow::clip(),..default()})).with_children(|p|{
                             p.spawn((Node{position_type:PositionType::Absolute,left:px(14),top:px(14),padding:UiRect::all(px(10)),..default()},Surface::Dark,BackgroundColor(NAVY))).with_children(|p|text(p,&font,"",13.,Ink::FixedWhite,Some(Field::Hud)));
-                            p.spawn((Node{position_type:PositionType::Absolute,right:px(14),top:px(14),padding:UiRect::all(px(10)),..default()},Surface::Dark,BackgroundColor(NAVY))).with_children(|p|text(p,&font,"",13.,Ink::FixedWhite,Some(Field::Running)));
+                            p.spawn((Node{position_type:PositionType::Absolute,right:px(14),top:px(14),padding:UiRect::all(px(10)),row_gap:px(4),..column()},Surface::Dark,BackgroundColor(NAVY))).with_children(|p|{
+                                text(p,&font,"Simulazione",10.,Ink::FixedWhite,None);
+                                text(p,&font,"",13.,Ink::FixedWhite,Some(Field::Running));
+                            });
                             p.spawn((Node{position_type:PositionType::Absolute,left:px(14),bottom:px(14),padding:UiRect::all(px(8)),column_gap:px(6),..row()},
                                 Surface::Panel,BackgroundColor(WHITE))).with_children(|p|{
                                 text(p,&font,"Inquadra",12.,Ink::Muted,None);
@@ -550,14 +572,32 @@ pub fn build(mut commands: Commands, mut fonts: ResMut<Assets<Font>>, assets: Re
                         text(p,&font,"Risultati generazioni",15.,Ink::Normal,None);
                         let widths = [13., 39., 15., 33.];
                         table_row(p,&font,widths,["Gen.","Progresso sicuro","Giri","Miglior giro"], |_| None);
-                        text(p,&font,"Nessuna generazione completata.",13.,Ink::Muted,Some(Field::Empty));
-                        for i in 0..4{table_row(p,&font,widths,["";4], |j| Some(Field::History(i,j)));}
+                        p.spawn((Section::EmptyHistory,Node{height:px(130),flex_shrink:0.,align_items:AlignItems::Center,justify_content:JustifyContent::Center,row_gap:px(8),..column()})).with_children(|p|{
+                            p.spawn(Node{..row()}).with_children(|p|{
+                                let flag = Color::srgb_u8(139,154,176);
+                                p.spawn((Node{width:px(3),height:px(30),..default()},BackgroundColor(flag)));
+                                p.spawn(Node{align_self:AlignSelf::Start,..column()}).with_children(|p|{
+                                    for y in 0..3 {
+                                        p.spawn(row()).with_children(|p|{
+                                            for x in 0..5 {
+                                                p.spawn((Node{width:px(6),height:px(6),..default()},BackgroundColor(if (x+y)%2==0{flag}else{WHITE})));
+                                            }
+                                        });
+                                    }
+                                });
+                            });
+                            text(p,&font,"Nessuna generazione completata.",13.,Ink::Normal,None);
+                            text(p,&font,"Qui compariranno distanza, giri e tempi realmente misurati.",11.,Ink::Muted,None);
+                        });
+                        p.spawn((Section::HistoryRows,column())).with_children(|p|{
+                            for i in 0..4{table_row(p,&font,widths,["";4], |j| Some(Field::History(i,j)));}
+                        });
                         menus::disclosure(p,&font,Panel::History,|p|{
                             button(p,&font,Action::Menu(Menu::History),"Andamento",0.,0.);
                             crate::history::mount(p,&font);
                         });
                     });
-                    p.spawn((Node{width:percent(40),padding:UiRect::all(px(14)),row_gap:px(9),overflow:Overflow::scroll_y(),..panel()},
+                    p.spawn((Node{width:percent(40),padding:UiRect::all(px(14)),row_gap:px(5),overflow:Overflow::scroll_y(),..panel()},
                         RelativeCursorPosition::default(),ScrollPosition::default(),ScrollArea,
                         Surface::Panel,BackgroundColor(WHITE),BorderColor::all(NAVY))).with_children(|p|{
                         p.spawn(Node{column_gap:px(7),..row()}).with_children(|p|{
@@ -565,7 +605,7 @@ pub fn build(mut commands: Commands, mut fonts: ResMut<Assets<Font>>, assets: Re
                             button(p,&font,Action::Previous,"‹",28.,0.);button(p,&font,Action::Select,"›",28.,0.);
                         });
                         p.spawn(Node{column_gap:px(7),justify_content:JustifyContent::SpaceBetween,..row()}).with_children(|p|{
-                            button(p,&font,Action::Agent(None),"Auto: migliore",100.,0.);
+                            button(p,&font,Action::ToggleBest,"Auto: migliore",100.,0.);
                             button(p,&font,Action::Closeup,"Vedi da vicino",92.,0.);
                         });
                         p.spawn(Node{column_gap:px(15),..row()}).with_children(|p|{
@@ -634,8 +674,8 @@ pub fn build(mut commands: Commands, mut fonts: ResMut<Assets<Font>>, assets: Re
                             button(p,&font,Action::SaveRefinement,"Salva decoder affinato…",0.,0.);
                         });
                     });
-                    let widths = [10., 24., 9., 13., 15., 15., 14.];
-                    table_row(p,&font,widths,["Modello","Stato","Giri","Generazioni","Tempo reale","Tempo simulato","Due giri"], |_| None);
+                    let widths = [9., 23., 13., 14., 12., 8., 21.];
+                    table_row(p,&font,widths,["Modello","Stato","Tempo reale","Tempo simulato","Generazioni","Giri","Due giri"], |_| None);
                     for i in 0..4{table_row(p,&font,widths,["";7], |j| Some(Field::Trial(i,j)));}
                 });
             });
@@ -669,7 +709,7 @@ fn button_label(action: Action, s: &Session) -> Option<String> {
             "Mostra bordi fisici"
         }
         .into(),
-        Action::Agent(None) => if s.selected.is_none() {
+        Action::ToggleBest => if s.selected.is_none() {
             "Auto: migliore"
         } else {
             "Segui la migliore"
@@ -830,6 +870,8 @@ pub fn refresh(
     for (section, mut node) in &mut sections {
         let visible = match section {
             Section::Comparison => s.page == Page::Compare,
+            Section::EmptyHistory => s.frame.as_ref().is_none_or(|f| f.history.is_empty()),
+            Section::HistoryRows => s.frame.as_ref().is_some_and(|f| !f.history.is_empty()),
             Section::SystemMenu => s.system_menu,
             Section::Decoder => s.decoder.is_some(),
             Section::Refined => comparison.refinement.is_some(),
@@ -964,11 +1006,6 @@ pub fn refresh(
                     c.lateral_g
                 )
             }),
-            Field::Empty => Some(if frame.is_some_and(|f| !f.history.is_empty()) {
-                String::new()
-            } else {
-                "Nessuna generazione completata.".into()
-            }),
             Field::History(i, column) => Some(
                 frame
                     .and_then(|f| f.history.iter().rev().nth(i))
@@ -1006,31 +1043,7 @@ pub fn refresh(
                     f.neurons, f.edges, f.worker_count, backend
                 )
             }),
-            Field::ComparisonSettings => Some(format!(
-                "{} · {} auto · {}",
-                if comparison.running {
-                    comparison.circuit.as_str()
-                } else {
-                    s.track.as_ref().map_or("—", |t| t.label.as_str())
-                },
-                if comparison.running {
-                    comparison.population
-                } else {
-                    s.setup.population
-                },
-                if s.comparison_limit == 0 {
-                    "nessun limite".into()
-                } else {
-                    format!(
-                        "{} min reali per modello",
-                        if comparison.running {
-                            comparison.limit
-                        } else {
-                            s.comparison_limit
-                        }
-                    )
-                }
-            )),
+            Field::ComparisonSettings => Some(comparison.caption()),
             Field::ComparisonInput => Some(if s.comparison_limit_edit.is_some() {
                 if s.message.starts_with("Inserisci un numero") {
                     s.message.clone()
@@ -1042,17 +1055,45 @@ pub fn refresh(
             }),
             Field::Trial(i, column) => {
                 let t = &comparison.rows[i];
+                let hit = t.progress.as_ref().and_then(|state| state.hit.as_ref());
+                let measured = t.progress.is_some() || t.seconds > 0. || t.elapsed > 0.;
                 Some(match column {
                     0 => format!("V{}", i + 2),
-                    1 => t.status.label().into(),
-                    2 => format!("{} / 2", t.laps),
-                    3 => t
+                    1 => {
+                        if comparison.single && i != 1 {
+                            "Non eseguito".into()
+                        } else if let Some(error) = &t.error {
+                            format!("{}\n{error}", t.status.label())
+                        } else if let Some(hit) = hit {
+                            format!(
+                                "{} · gen. {}, A-{:02}",
+                                t.status.label(),
+                                hit.generation,
+                                hit.agent_id + 1
+                            )
+                        } else {
+                            t.status.label().into()
+                        }
+                    }
+                    _ if !measured => "—".into(),
+                    2 => lap_text(Some(t.seconds)),
+                    3 => lap_text(Some(t.elapsed)),
+                    4 => t
                         .progress
                         .as_ref()
                         .map_or("—".into(), |state| state.generations.to_string()),
-                    4 => format!("{:.1} s", t.seconds),
-                    5 => format!("{:.1} s", t.elapsed),
-                    _ => lap_text(t.lap_time),
+                    5 => format!("{}/2", t.laps),
+                    _ => hit.map_or_else(
+                        || lap_text(t.lap_time),
+                        |hit| {
+                            format!(
+                                "{}\n{} + {}",
+                                lap_text(Some(hit.two_lap_sim_seconds)),
+                                lap_text(Some(hit.lap_times[0])),
+                                lap_text(Some(hit.lap_times[1]))
+                            )
+                        },
+                    ),
                 })
             }
             Field::Message => Some(if s.message.is_empty() {

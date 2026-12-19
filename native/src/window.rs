@@ -115,7 +115,7 @@ pub fn run(smoke: Option<PathBuf>, profile: V3Profile, initial_save: Option<Path
                 comparison::read,
                 atlas::keyboard,
                 advance,
-                sample_atlas,
+                (sync_observed_car, sample_atlas).chain(),
                 sample_inspection,
                 scene::setup_fleet,
                 scene::view_input,
@@ -471,9 +471,12 @@ fn load_dialog(engine: &mut Pool) -> crate::engine::Result<Update> {
     };
     let saved = read_saved_pool(engine, &path)?;
     let description = format!(
-        "{} · {} · {} worker. Le auto ripartiranno in pausa all’inizio della generazione salvata.",
+        "{}\nVersione {} · {} · {} · generazione {} · {} worker.\nSostituisce la prova corrente. Le auto ripartono in pausa dall’inizio della generazione salvata. Apprendimento e storico restano salvati.",
+        path.file_name().unwrap_or_default().to_string_lossy(),
+        env!("CARGO_PKG_VERSION"),
         saved.model_id.to_uppercase(),
         saved.circuit_id,
+        saved.generation()?,
         saved.count()
     );
     let confirm = rfd::MessageDialog::new()
@@ -519,7 +522,11 @@ fn read_worker(
     while let Ok(message) = responses.try_recv() {
         if let Update::Activity(values) = message {
             session.activity_pending = false;
-            if !session.atlas_frozen {
+            if !session.atlas_frozen
+                && values
+                    .as_ref()
+                    .is_none_or(|a| a.car == session.selected_car())
+            {
                 session.activity = values;
             }
             continue;
@@ -548,6 +555,7 @@ fn read_worker(
                 let first = session.track.is_none();
                 session.points = Some(points);
                 session.activity = None;
+                session.atlas_frozen = false;
                 session.atlas_selected = None;
                 session.atlas_focus = None;
                 session.atlas_typing = false;
@@ -608,7 +616,7 @@ fn read_worker(
             Update::Decoder(bundle) => {
                 session.message = format!("Decoder V3 caricato · {}", bundle.name);
                 session.decoder = Some(bundle);
-                comparison.refinement = None;
+                comparison.decoder_changed();
             }
             Update::Error(error) => {
                 session.running = false;
@@ -639,6 +647,19 @@ fn advance(
     let ticks = (session.ticks_due.floor() as u32).min(30);
     session.ticks_due -= f64::from(ticks);
     session.request = worker.tx.send(Request::Tick(ticks)).is_ok();
+}
+
+// Agent changes also come from the map, the automatic leader and comparison frames.
+fn sync_observed_car(mut session: ResMut<Session>, mut last: Local<Option<usize>>) {
+    let id = session.selected_car();
+    if last.replace(id).is_some_and(|old| old != id) {
+        if session.activity.as_ref().is_none_or(|a| a.car != id) {
+            session.activity = None;
+            session.atlas_frozen = false;
+        }
+        session.last_activity = None;
+        session.last_inspection = None;
+    }
 }
 
 fn sample_atlas(
@@ -723,6 +744,7 @@ pub enum Action {
     SetCamera(CameraMode),
     Landmark(Option<usize>),
     Agent(Option<usize>),
+    ToggleBest,
     Closeup,
     Vehicle(VehicleAction),
     Details,
@@ -776,6 +798,7 @@ impl Action {
             | Self::LimitUp
             | Self::LimitDown => !trial.running,
             Self::StopComparison => trial.running,
+            Self::ExportComparison => !trial.running && trial.has_results(),
             _ => true,
         }
     }
@@ -1087,6 +1110,11 @@ fn controls(
                 session.landmark = None;
                 session.zoom = 1.65;
                 session.camera_reset += 1;
+                continue;
+            }
+            Action::ToggleBest => {
+                session.selected = session.selected.is_none().then(|| session.selected_car());
+                session.last_inspection = None;
                 continue;
             }
             Action::Agent(id) => {

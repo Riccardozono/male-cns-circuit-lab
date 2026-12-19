@@ -72,7 +72,7 @@ pub struct Trial {
     pub lap_time: Option<f64>,
     pub progress: Option<TrialProgress>,
     pub backend: String,
-    error: Option<String>,
+    pub error: Option<String>,
     decoder_hash: Option<String>,
     training: Option<Value>,
 }
@@ -131,6 +131,7 @@ struct NormalView {
     frame: Option<Frame>,
     points: Option<Points>,
     activity: Option<Activity>,
+    frozen: bool,
     inspection: Option<Inspection>,
     selected: Option<usize>,
     neuron: Option<usize>,
@@ -149,6 +150,7 @@ impl NormalView {
             frame: session.frame.take(),
             points: session.points.take(),
             activity: session.activity.take(),
+            frozen: session.atlas_frozen,
             inspection: session.inspection.take(),
             selected: session.selected.take(),
             neuron: session.atlas_selected.take(),
@@ -166,6 +168,7 @@ impl NormalView {
         session.frame = self.frame;
         session.points = self.points;
         session.activity = self.activity;
+        session.atlas_frozen = self.frozen;
         session.inspection = self.inspection;
         session.selected = self.selected;
         session.atlas_selected = self.neuron;
@@ -241,6 +244,53 @@ pub struct Comparison {
 }
 
 impl Comparison {
+    pub fn decoder_changed(&mut self) {
+        self.refinement = None;
+        if self.single && !self.running {
+            *self = Self::default();
+        }
+    }
+
+    pub fn has_results(&self) -> bool {
+        self.options.is_some()
+    }
+
+    pub fn caption(&self) -> String {
+        let Some(config) = self.options.as_ref() else {
+            return "Risultati ancora non disponibili.".into();
+        };
+        let name = match config.circuit.as_str() {
+            "monza" => "Monza",
+            "le-mans" => "Le Mans",
+            "monaco" => "Monaco",
+            "lab" => "Laboratorio",
+            other => other,
+        };
+        let limit = if self.limit == 0 {
+            "senza limite".into()
+        } else {
+            format!("{} min reali per modello", self.limit)
+        };
+        let title = if self.single {
+            if self.refine {
+                "Affinamento V3"
+            } else {
+                "V3 addestrato"
+            }
+        } else {
+            "Risultati"
+        };
+        let mutation = if self.single {
+            String::new()
+        } else {
+            format!(" · mutazione {}%", (100. * config.mutation).round())
+        };
+        format!(
+            "{title} · {name} · {} auto{mutation} · {}× richiesti · {limit}",
+            config.population, config.speed
+        )
+    }
+
     pub fn stop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
@@ -667,6 +717,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn decoder_results_belong_to_one_file() {
+        let mut trial = Comparison {
+            single: true,
+            options: Some(Setup {
+                circuit: "monaco".into(),
+                population: 1,
+                speed: 30.,
+                ..default()
+            }),
+            limit: 7,
+            ..default()
+        };
+        trial.rows[1].status = Status::Completed;
+        assert_eq!(
+            trial.caption(),
+            "V3 addestrato · Monaco · 1 auto · 30× richiesti · 7 min reali per modello"
+        );
+        assert_eq!(trial.report().unwrap()["settings"]["limitSeconds"], 420);
+        trial.decoder_changed();
+        assert!(trial.report().is_none() && !trial.has_results());
+        assert!(trial.rows.iter().all(|row| row.status == Status::Pending));
+        trial.options = Some(Setup::default());
+        let ordinary = trial.report();
+        trial.decoder_changed();
+        assert_eq!(trial.report(), ordinary);
+    }
+
+    #[test]
     fn stopped_round_keeps_the_completed_reference_round() {
         let mut saved = crate::trial::Tracker::new(1).progress;
         saved.max_laps = 2;
@@ -890,7 +968,10 @@ pub fn read(mut state: ResMut<Comparison>, mut session: ResMut<Session>) {
                     prepared.2 = frame;
                 } else if state.normal.is_some() {
                     session.frame = Some(frame);
-                    if let Some(activity) = activity {
+                    if let Some(activity) = activity
+                        && !session.atlas_frozen
+                        && activity.car == session.selected_car()
+                    {
                         session.activity = Some(activity);
                     }
                     if let Some(data) = data {
@@ -923,6 +1004,7 @@ pub fn read(mut state: ResMut<Comparison>, mut session: ResMut<Session>) {
         session.frame = Some(frame);
         session.points = Some(atlas);
         session.activity = None;
+        session.atlas_frozen = false;
         session.inspection = None;
         session.selected = None;
         session.atlas_selected = None;

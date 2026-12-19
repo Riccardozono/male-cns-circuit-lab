@@ -859,6 +859,31 @@ pub fn verify_window(
             smoke.step = 4;
         }
         4 if ready("native-split") => {
+            session
+                .smoke_action
+                .extend([Action::ToggleBest, Action::AtlasFreeze]);
+            smoke.step = 41;
+        }
+        41 if session.selected == Some(frame.leader) && session.atlas_frozen => {
+            session.smoke_action.push(Action::Select);
+            smoke.step = 42;
+        }
+        42 if !session.atlas_frozen
+            && session.selected_car() != frame.leader
+            && session
+                .activity
+                .as_ref()
+                .is_some_and(|a| a.car == session.selected_car()) =>
+        {
+            session.smoke_action.push(Action::ToggleBest);
+            smoke.step = 43;
+        }
+        43 if session.selected.is_none()
+            && session
+                .activity
+                .as_ref()
+                .is_some_and(|a| a.car == frame.leader) =>
+        {
             session.smoke_action.push(Action::Page(Page::Compare));
             smoke.step = 5;
         }
@@ -913,6 +938,11 @@ pub fn verify_window(
             smoke.step = 72;
         }
         72 if session.comparison_limit == 12 && session.comparison_limit_edit.is_none() => {
+            if !comparison.caption().contains("10 min reali") {
+                eprintln!("Il limite successivo ha modificato i risultati precedenti");
+                exit.write(AppExit::error());
+                return;
+            }
             capture(&mut commands, "native-compare");
             smoke.step = 8;
         }
@@ -1046,7 +1076,7 @@ pub fn verify_window(
             let (elapsed, speed, progress, wall) = smoke.motion.unwrap();
             let report = serde_json::json!({
                 "passed":true,"cars":99,"elapsed":elapsed,"leaderKmh":speed,
-                "leaderMeters":progress,"wallSecondsAfterAssetReady":wall,"comparisonPreservedSession":true,"liveAtlas":true,"atlasSignedEdges":true,
+                "leaderMeters":progress,"wallSecondsAfterAssetReady":wall,"comparisonPreservedSession":true,"liveAtlas":true,"atlasFollowsSelectionAfterFreeze":true,"comparisonCaptionPreserved":true,"atlasSignedEdges":true,
                 "screens":["native-scene.png","native-split.png","native-compare.png","native-map-dark.png","native-cockpit.png","native-menu.png","native-monaco-coast.png"],
                 "testedPopulationValues":[17,99],"diagnostics":["off","straight"],"diagnosticEvolutionBlocked":true,"diagnosticSaveBlocked":true,"comparisonFocusedLimitPreserved":true,"comparisonOrderedNumberInput":true,
                 "backend":format!("{:?}",adapter.backend),"adapter":adapter.name,
