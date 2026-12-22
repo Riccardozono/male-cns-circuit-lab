@@ -42,6 +42,7 @@ pub(crate) struct AtlasCanvas;
 #[derive(Component)]
 pub(crate) enum Section {
     Stage,
+    LandmarkTools,
     Track,
     Atlas,
     Summary,
@@ -512,8 +513,10 @@ pub fn build(mut commands: Commands, mut fonts: ResMut<Assets<Font>>, assets: Re
                             });
                             p.spawn((Node{position_type:PositionType::Absolute,left:px(14),bottom:px(14),padding:UiRect::all(px(8)),column_gap:px(6),..row()},
                                 Surface::Panel,BackgroundColor(WHITE))).with_children(|p|{
+                                p.spawn((Section::LandmarkTools,Node{column_gap:px(6),..row()})).with_children(|p|{
                                 text(p,&font,"Inquadra",12.,Ink::Muted,None);
                                 button(p,&font,Action::Menu(Menu::Landmark),"Intero circuito",144.,0.);
+                                });
                                 button(p,&font,Action::ZoomOut,"−",30.,0.);button(p,&font,Action::ZoomIn,"+",30.,0.);
                                 button(p,&font,Action::Center,"Centra",75.,0.);
                             });
@@ -877,6 +880,7 @@ pub fn refresh(
             Section::Refined => comparison.refinement.is_some(),
             Section::Atlas => matches!(s.page, Page::Brain | Page::Split),
             Section::Track => matches!(s.page, Page::Session | Page::Split),
+            Section::LandmarkTools => s.camera != CameraMode::Cockpit,
             Section::Stage => s.page != Page::Compare,
             Section::Summary => matches!(s.page, Page::Session | Page::Split),
         };

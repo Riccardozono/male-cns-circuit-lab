@@ -337,62 +337,9 @@ pub fn setup(
     }
 }
 
-fn cockpit_model(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-) {
-    let material = |r, g, b| StandardMaterial {
-        base_color: Color::srgb_u8(r, g, b),
-        perceptual_roughness: 0.7,
-        ..default()
-    };
-    let dash = materials.add(material(23, 30, 37));
-    let trim = materials.add(material(74, 85, 96));
-    commands
-        .spawn((Cockpit, Transform::default(), Visibility::Hidden))
-        .with_children(|p| {
-            p.spawn((
-                Mesh3d(meshes.add(Cuboid::new(0.32, 0.12, 1.38))),
-                MeshMaterial3d(dash.clone()),
-                Transform::from_xyz(0.64, 0.64, 0.0),
-            ));
-            p.spawn((
-                Mesh3d(meshes.add(Cuboid::new(0.20, 0.19, 0.26))),
-                MeshMaterial3d(trim.clone()),
-                Transform::from_xyz(0.60, 0.70, -0.32),
-            ));
-            p.spawn((
-                SteeringWheel,
-                Transform::from_xyz(0.43, 0.70, -0.32),
-                Visibility::Inherited,
-            ))
-            .with_children(|p| {
-                p.spawn((
-                    Mesh3d(meshes.add(Torus::new(0.149, 0.191))),
-                    MeshMaterial3d(dash.clone()),
-                    Transform::from_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
-                ));
-                let spoke = meshes.add(Cuboid::new(0.035, 0.026, 0.17));
-                for angle in [
-                    0.,
-                    std::f32::consts::TAU / 3.,
-                    std::f32::consts::TAU * 2. / 3.,
-                ] {
-                    p.spawn((
-                        Mesh3d(spoke.clone()),
-                        MeshMaterial3d(trim.clone()),
-                        Transform::from_xyz(0., angle.sin() * 0.075, angle.cos() * 0.075)
-                            .with_rotation(Quat::from_rotation_x(-angle)),
-                    ));
-                }
-                p.spawn((
-                    Mesh3d(meshes.add(Cuboid::new(0.05, 0.07, 0.07))),
-                    MeshMaterial3d(dash),
-                ));
-            });
-        });
-}
+#[path = "cockpit.rs"]
+mod cockpit;
+use cockpit::cockpit_model;
 
 fn point(car: &Car, origin: Vec3) -> Vec3 {
     Vec3::new(
@@ -436,6 +383,7 @@ pub fn update(
         Query<(&mut Transform, &mut Visibility), With<Porsche>>,
         Query<(&mut Transform, &mut Visibility), With<Cockpit>>,
         Query<&mut Transform, With<SteeringWheel>>,
+        Query<(&cockpit::Instrument, &mut Visibility)>,
     )>,
     mut lods: Query<
         (&Name, &mut Visibility),
@@ -444,6 +392,7 @@ pub fn update(
             Without<Agent>,
             Without<Porsche>,
             Without<Cockpit>,
+            Without<cockpit::Instrument>,
         ),
     >,
     mut gizmos: Gizmos,
@@ -547,6 +496,13 @@ pub fn update(
             if let Ok(mut wheel) = transforms.p4().single_mut() {
                 wheel.rotation = Quat::from_rotation_x(-car.steering_angle * 10.0);
             }
+            for (instrument, mut visibility) in &mut transforms.p5() {
+                visibility.set_if_neq(if instrument.lit(car) {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                });
+            }
         }
     }
     let zoom = session.zoom.max(0.5);
@@ -586,12 +542,13 @@ pub fn update(
         ),
         CameraMode::Cockpit => {
             let pose = car_transform(car, origin, 0.0);
-            let eye = pose.transform_point(Vec3::new(0.10, 1.05, -0.32));
+            let eye = pose.transform_point(Vec3::new(-0.09, 1.09, -0.32));
+            let pitch = view.pitch - 0.125;
             let look = pose.rotation
                 * Vec3::new(
-                    view.yaw.cos() * view.pitch.cos(),
-                    view.pitch.sin(),
-                    view.yaw.sin() * view.pitch.cos(),
+                    view.yaw.cos() * pitch.cos(),
+                    pitch.sin(),
+                    view.yaw.sin() * pitch.cos(),
                 );
             (eye, eye + look * 42.0, pose.rotation * Vec3::Y)
         }
@@ -640,7 +597,7 @@ pub fn update(
             }
         } else {
             let fov = if cockpit {
-                (70.0 / zoom).clamp(40.0, 95.0)
+                (64.0 / zoom).clamp(40.0, 82.0)
             } else {
                 48.0_f32
             }
