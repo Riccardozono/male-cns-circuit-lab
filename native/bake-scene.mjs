@@ -5,7 +5,7 @@ import {gzipSync} from 'node:zlib';
 import {createRequire} from 'node:module';
 import * as T from '../outputs/vendor/three.module.js';
 import {curbGeometry,roadGeometry, edgePaintGeometry, groundMesh} from '../outputs/circuit-3d.mjs';
-import {Terrain,drape,terrainMesh} from '../outputs/terrain-3d.mjs';
+import {Terrain,drape,terrainMesh,refineRoad} from '../outputs/terrain-3d.mjs';
 import {createTrackScenery} from '../outputs/track-scenery.mjs';
 import {createWorldTerrain} from '../outputs/world-terrain.mjs';
 import {createTrackFacilities} from '../outputs/track-facilities.mjs';
@@ -24,6 +24,65 @@ function landscape(id) {
   const bytes=fs.readFileSync(new URL(entry.grid.file,dataPath));
   const heights=new Float32Array(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
   return {manifest,entry,heights,places:require('../outputs/data/landscape/'+entry.placesFile)};
+}
+
+// Project road vertices once at build time. Signed metres along and across
+// the course keep tyre wear and paint attached to the triangulated asphalt.
+function roadCoordinates(geometry,track,origin) {
+  // The flat training course otherwise has triangles spanning entire bends.
+  {
+    geometry=refineRoad(geometry,16*(track.pixelsPerMeter||1));
+    geometry.computeVertexNormals();
+  }
+  const pos=geometry.getAttribute('position'), center=track.center;
+  const ppm=track.pixelsPerMeter||1;
+  let length=0;
+  const segments=center.map((a,i)=>{
+    const b=center[(i+1)%center.length], dx=b.x-a.x,dy=b.y-a.y;
+    const size=Math.hypot(dx,dy), start=length;
+    length+=size;
+    return {a,dx,dy,size,start};
+  }).filter(s=>s.size>0);
+  const coords=new Float32Array(pos.count*2);
+  function nearest(x,y){
+    let chosen;
+    let best=Infinity;
+    for(const segment of segments){
+      const {a,dx,dy,size}=segment;
+      const u=x-a.x,v=y-a.y;
+      const t=Math.max(0,Math.min(1,(u*dx+v*dy)/(size*size)));
+      const d=(u-t*dx)**2+(v-t*dy)**2;
+      if(d>=best)continue;
+      best=d;
+      chosen=segment;
+    }
+    return chosen;
+  }
+  function project(p,i,{a,dx,dy,size,start}){
+    const u=p.getX(i)+origin.x-a.x,v=p.getZ(i)+origin.y-a.y;
+    const along=start+(u*dx+v*dy)/size;
+    return [(v*dx-u*dy)/(size*ppm),(start>length/2?along-length:along)/ppm];
+  }
+  for(let i=0;i<pos.count;i++){
+    const segment=nearest(pos.getX(i)+origin.x,pos.getZ(i)+origin.y);
+    coords.set(project(pos,i,segment),2*i);
+  }
+  geometry.setAttribute('uv',new T.BufferAttribute(coords,2));
+  // Unwrap triangles crossing the half-lap seam away from the start line.
+  const result=geometry.index?geometry.toNonIndexed():geometry;
+  const uv=result.getAttribute('uv'),p=result.getAttribute('position');
+  for(let i=0;i<uv.count;i+=3){
+    const a=uv.getY(i),b=uv.getY(i+1),c=uv.getY(i+2);
+    // Across a hairpin two different straights can be nearest to opposite
+    // corners. Use one tangent at the centroid instead of blending branches.
+    if(Math.max(a,b,c)-Math.min(a,b,c)>40){
+      const x=(p.getX(i)+p.getX(i+1)+p.getX(i+2))/3;
+      const y=(p.getZ(i)+p.getZ(i+1)+p.getZ(i+2))/3;
+      const segment=nearest(x+origin.x,y+origin.y);
+      for(let j=i;j<i+3;j++)uv.setXY(j,...project(p,j,segment));
+    }
+  }
+  return result;
 }
 
 function encodeMesh(mesh, kind) {
@@ -54,7 +113,9 @@ function encodeMesh(mesh, kind) {
     }
     if(indices)for(let i=0;i<indices.count;i++)index[n*indices.count+i]=n*positions.count+indices.getX(i);
   }
-  return [head,Buffer.from(vertices.buffer),Buffer.from(index.buffer)];
+  const chunks=[head,Buffer.from(vertices.buffer)];
+  if(kind===0 && style===2)chunks.push(Buffer.from(geometry.getAttribute('uv').array.buffer));
+  return [...chunks,Buffer.from(index.buffer)];
 }
 
 const filenames = {
@@ -133,7 +194,7 @@ function bake(id) {
   const facilities=createTrackFacilities(track,model,scenery.plan,floor,origin);
   const districts=data?createDistrictBuildings(track,scenery.plan,floor,data?origin:undefined,data,facilities.plan.placements):null;
   for(const mesh of scenery.group.children)drape(mesh.geometry,origin,ground);
-  const road=new T.Mesh(roadGeometry(track,origin),new T.MeshLambertMaterial({color:model.theme.road}));
+  const road=new T.Mesh(roadCoordinates(roadGeometry(track,origin),track,origin),new T.MeshLambertMaterial({color:model.theme.road}));
   road.name='scenery-asphalt';
   const paint=new T.Mesh(drape(edgePaintGeometry(track,origin),origin,ground),new T.MeshBasicMaterial({color:0xdedbd1}));
   paint.name='edge-paint';
@@ -154,7 +215,7 @@ function bake(id) {
   }
   const layout = decorations(track,id,model,scenery,floor,terrain,origin,facilities,districts,data);
   fs.writeFileSync(path.join(process.argv[2],id+'.layout.json.gz'),gzipSync(JSON.stringify(layout),{level:3}));
-  const header=Buffer.alloc(12);header.write('MLE4');header.writeUInt32LE(packed.length,4);header.writeFloatLE(ground.ppm,8);
+  const header=Buffer.alloc(12);header.write('MLE5');header.writeUInt32LE(packed.length,4);header.writeFloatLE(ground.ppm,8);
   const result=gzipSync(Buffer.concat([header,...packed.flat()]),{level:3});
   fs.writeFileSync(path.join(process.argv[2],id+'.mle.gz'),result);
   console.log(id,packed.length+' mesh',layout.props.length+' oggetti',result.length+' byte');

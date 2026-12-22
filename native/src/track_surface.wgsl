@@ -93,6 +93,39 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     input.N = normalize(normal + bump.x*tangent + bump.y*bitangent);
     input.material.perceptual_roughness = mix(0.93,clamp(sample_map.b,0.46,1.),close);
     input.material.base_color = vec4(input.material.base_color.rgb * grain, 1.0);
+#ifdef VERTEX_UVS_A
+    // Only the road carries circuit coordinates. Filter paint edges against
+    // the screen footprint to avoid flicker at grazing angles.
+    let road = in.uv;
+    let aa = clamp(fwidth(road)*0.55,vec2(0.005),vec2(0.6));
+    let lane = road.x - (noise(metres*0.018)-0.5)*1.6;
+    let rubber = noise(vec2(lane*13.,dot(metres,vec2(0.11,0.07))));
+    let tyres = 1.-smoothstep(0.08,0.41+aa.x,abs(abs(lane)-0.84));
+    let wear = (1.-smoothstep(0.8,2.95,abs(lane)))*0.18 + tyres*rubber*0.29;
+    var asphalt = input.material.base_color.rgb * (1.-wear*close);
+    input.material.perceptual_roughness = mix(input.material.perceptual_roughness,0.61,wear*close);
+
+    // Staggered grid boxes with an open rear and a yellow stopping mark.
+    let offset = select(0.,8.,road.x>0.);
+    let grid = -road.y-5.-offset;
+    let gap = fract((grid+1.)/16.)*16.-1.;
+    let dx = abs(abs(road.x)-2.5);
+    let box = max(dx-1.36,max(-gap,gap-4.9));
+    let stripe = min(abs(dx-1.31)-0.055,abs(gap-0.05)-0.055);
+    let edge = max(aa.x,aa.y);
+    let active_grid = select(0.,1.,grid > -1. && grid < 151.);
+    let white = (1.-smoothstep(-edge,edge,max(box,stripe)))*active_grid;
+    let yellow = (1.-smoothstep(-edge,edge,max(dx-0.55,abs(gap+0.33)-0.06)))*active_grid;
+    let opacity = (1.-smoothstep(0.1,0.55,edge))*clamp(0.84+(luma-0.46)*1.6,0.38,1.);
+    asphalt = mix(asphalt,vec3(0.72,0.72,0.67),white*opacity);
+    asphalt = mix(asphalt,vec3(0.91,0.54,0.03),yellow*opacity);
+
+    let finish = 1.-smoothstep(0.45-aa.y,0.45+aa.y,abs(road.y));
+    let parity = sin(road.x*5.236)*sin(road.y*6.981);
+    let checks = smoothstep(-edge*4.,edge*4.,parity);
+    let paint = mix(vec3(0.016),vec3(0.82,0.81,0.76),checks);
+    input.material.base_color = vec4(mix(asphalt,paint,finish*clamp(0.91+luma-0.46,0.6,1.)),1.);
+#endif
     var color = apply_pbr_lighting(input);
 #ifdef VERTEX_COLORS
     if surface.style == 1u {

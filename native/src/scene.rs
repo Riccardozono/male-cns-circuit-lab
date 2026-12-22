@@ -326,10 +326,19 @@ pub fn setup(
     commands.spawn((
         RenderLayers::from_layers(&[0, 1, 3]),
         DirectionalLight {
-            illuminance: 14_000.0,
+            illuminance: 15_000.0,
+            color: Color::srgb(1.0, 0.957, 0.885),
+            shadow_normal_bias: 1.1,
             ..default()
         },
-        Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, -1.0, -0.75, 0.0)),
+        bevy::light::CascadeShadowConfigBuilder {
+            num_cascades: 3,
+            first_cascade_far_bound: 22.0,
+            maximum_distance: 230.0,
+            ..default()
+        }
+        .build(),
+        Transform::default().looking_to(Vec3::new(0.43, -0.67, -0.49), Vec3::Y),
     ));
     commands.init_resource::<crate::scenery::Materials>();
     cockpit_model(&mut commands, &mut meshes, &mut materials);
@@ -640,7 +649,7 @@ pub fn update(
             let right = center + (-forward * 0.7 + right * 0.6) * radius;
             gizmos.linestrip([left, tip, right, left], color);
         }
-    } else if !cockpit {
+    } else if !cockpit && (session.camera != CameraMode::Follow || session.rays) {
         gizmos.circle(
             Isometry3d::new(
                 position + Vec3::Y * 0.09,
@@ -930,6 +939,20 @@ pub fn verify_window(
             smoke.step = 12;
         }
         12 if session.camera == CameraMode::Follow => {
+            session.zoom = 0.5;
+            if session.rays {
+                session.smoke_action.push(Action::Rays);
+            }
+            smoke.phase = Instant::now();
+            smoke.step = 120;
+        }
+        120 if smoke.phase.elapsed().as_millis() > 900 => {
+            capture(&mut commands, "native-follow");
+            smoke.step = 121;
+        }
+        121 if ready("native-follow") => {
+            session.zoom = 1.0;
+            session.smoke_action.push(Action::Rays);
             session.smoke_action.push(Action::Camera);
             session.smoke_action.push(Action::SetSpeed(60));
             session.smoke_action.push(Action::Run);
@@ -1039,7 +1062,7 @@ pub fn verify_window(
             let report = serde_json::json!({
                 "passed":true,"cars":99,"elapsed":elapsed,"leaderKmh":speed,
                 "leaderMeters":progress,"wallSecondsAfterAssetReady":wall,"comparisonPreservedSession":true,"liveAtlas":true,"atlasFollowsSelectionAfterFreeze":true,"comparisonCaptionPreserved":true,"atlasSignedEdges":true,
-                "screens":["native-scene.png","native-split.png","native-compare.png","native-map-dark.png","native-cockpit.png","native-menu.png","native-monaco-coast.png"],
+                "screens":["native-scene.png","native-split.png","native-compare.png","native-map-dark.png","native-follow.png","native-cockpit.png","native-menu.png","native-monaco-coast.png"],
                 "testedPopulationValues":[17,99],"diagnostics":["off","straight"],"diagnosticEvolutionBlocked":true,"diagnosticSaveBlocked":true,"comparisonFocusedLimitPreserved":true,"comparisonOrderedNumberInput":true,
                 "backend":format!("{:?}",adapter.backend),"adapter":adapter.name,
             });

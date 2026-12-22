@@ -85,7 +85,7 @@ pub fn load(id: &str) -> io::Result<Scenery> {
     let mut uncompressed = Vec::new();
     GzDecoder::new(bytes).read_to_end(&mut uncompressed)?;
     let mut input = uncompressed.as_slice();
-    if !input.starts_with(b"MLE4") {
+    if !input.starts_with(b"MLE5") {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Dati scena non riconosciuti",
@@ -119,6 +119,12 @@ pub fn load(id: &str) -> io::Result<Scenery> {
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+        if role == 0 && style == 2 {
+            let uv = (0..size)
+                .map(|_| read_vector::<2>(&mut input))
+                .collect::<io::Result<Vec<_>>>()?;
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+        }
         if indexed > 0 {
             mesh.insert_indices(Indices::U32(
                 (0..indexed)
@@ -258,6 +264,23 @@ mod tests {
     fn circuit_materials() {
         for id in ["monza", "monaco", "le-mans", "lab"] {
             let scene = load(id).unwrap();
+            let road = scene
+                .layers
+                .iter()
+                .find(|l| l.role == 0 && l.style == 2)
+                .unwrap();
+            let Some(bevy::mesh::VertexAttributeValues::Float32x2(uv)) =
+                road.mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+            else {
+                panic!("missing road coordinates")
+            };
+            assert!(uv.iter().flatten().all(|v| v.is_finite()));
+            assert!(uv.iter().any(|v| v[1] < 0.) && uv.iter().any(|v| v[1] > 0.));
+            assert!(
+                uv.chunks_exact(3)
+                    .all(|tri| (0..3).all(|i| (tri[i][1] - tri[(i + 1) % 3][1]).abs() <= 40.)),
+                "{id}"
+            );
             let styles = scene.layers.iter().map(|l| l.style).collect::<Vec<_>>();
             assert!(
                 styles.contains(&2) && styles.contains(&7),

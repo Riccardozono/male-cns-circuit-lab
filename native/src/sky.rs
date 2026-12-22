@@ -19,7 +19,7 @@ use crate::{
 pub struct Daylight(Handle<Image>);
 
 pub fn prepare(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    const SIDE: u32 = 384;
+    const SIDE: u32 = 512;
     let mut pixels = Vec::with_capacity((SIDE * SIDE * 6 * 4) as usize);
     for face in 0..6 {
         for y in 0..SIDE {
@@ -65,10 +65,18 @@ pub fn camera(
     sky: Res<Daylight>,
     session: Res<Session>,
     camera: Query<(Entity, Has<Skybox>), With<CameraRig>>,
+    mut lights: Query<&mut DirectionalLight>,
 ) {
     let Ok((entity, enabled)) = camera.single() else {
         return;
     };
+    // Keep shadow passes out of the map and kilometre-scale overview.
+    let shadows = matches!(session.camera, CameraMode::Follow | CameraMode::Cockpit);
+    for mut light in &mut lights {
+        if light.shadows_enabled != shadows {
+            light.shadows_enabled = shadows;
+        }
+    }
     if session.camera == CameraMode::Map {
         if enabled {
             commands.entity(entity).remove::<(Skybox, DistanceFog)>();
@@ -97,14 +105,19 @@ fn horizon(ray: Vec3) -> Vec3 {
     let elevation = ray.y.max(0.);
     let sky = Vec3::new(0.70, 0.80, 0.87).lerp(Vec3::new(0.065, 0.26, 0.54), elevation.powf(0.46));
     let p = Vec2::new(ray.x, ray.z) / (elevation + 0.23) * 2.4;
-    let clouds = noise(p) * 0.60 + noise(p * 2.1) * 0.28 + noise(p * 4.3) * 0.12;
-    let cover = smooth(0.49, 0.70, clouds) * smooth(0.015, 0.18, elevation);
+    let p = p + Vec2::new(noise(p * 2.7), noise(p * 3.1 + Vec2::splat(7.))) * 0.26;
+    let clouds = noise(p) * 0.47
+        + noise(p * 2.1) * 0.26
+        + noise(p * 4.3) * 0.14
+        + noise(p * 8.7) * 0.08
+        + noise(p * 17.4) * 0.05;
+    let cover = smooth(0.51, 0.68, clouds) * smooth(0.015, 0.18, elevation);
     let cloud_color =
         Vec3::new(0.63, 0.70, 0.78).lerp(Vec3::new(0.99, 0.98, 0.93), smooth(0.50, 0.78, clouds));
     let sun = ray.dot(Vec3::new(-0.43, 0.67, 0.49).normalize()).max(0.);
     sky.lerp(cloud_color, cover * 0.91)
         + Vec3::new(0.29, 0.21, 0.12) * sun.powi(24)
-        + Vec3::new(1., 0.88, 0.64) * smooth(0.9994, 0.9998, sun)
+        + Vec3::new(1., 0.88, 0.64) * smooth(0.99985, 0.99998, sun)
 }
 
 fn smooth(a: f32, b: f32, value: f32) -> f32 {
