@@ -102,7 +102,7 @@ export function edgePaintGeometry(track,origin){
   }
   return triangles(positions);
 }
-function curbGeometry(model,track,origin,onRoad){
+export function curbGeometry(model,track,origin,onRoad){
   const colors=[[],[]],width=Math.min(.7,(track.halfWidth||5)*.15),ppm=track.pixelsPerMeter||1;
   for(const edge of model.curbs)for(let color=0;color<edge.length;color++)for(const run of edge[color])for(let i=0;i<run.length-1;i++){
     const a=run[i],b=run[i+1],length=Math.hypot(b.x-a.x,b.y-a.y);if(length<1e-9)continue;

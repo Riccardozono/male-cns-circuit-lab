@@ -4,7 +4,7 @@ import path from 'node:path';
 import {gzipSync} from 'node:zlib';
 import {createRequire} from 'node:module';
 import * as T from '../outputs/vendor/three.module.js';
-import {roadGeometry, edgePaintGeometry, groundMesh} from '../outputs/circuit-3d.mjs';
+import {curbGeometry,roadGeometry, edgePaintGeometry, groundMesh} from '../outputs/circuit-3d.mjs';
 import {Terrain,drape,terrainMesh} from '../outputs/terrain-3d.mjs';
 import {createTrackScenery} from '../outputs/track-scenery.mjs';
 import {createWorldTerrain} from '../outputs/world-terrain.mjs';
@@ -34,7 +34,9 @@ function encodeMesh(mesh, kind) {
   const head=Buffer.alloc(12);
   head.writeUInt32LE(positions.count*copies,0);
   head.writeUInt32LE((indices?.count||0)*copies,4);
-  const style=wet?1:mesh.name==='scenery-asphalt'?2:mesh.name==='scenery-gravel'?3:kind===1||kind===3?4:0;
+  const styles={'scenery-asphalt':2,'scenery-shoulder':2,'scenery-gravel':3,
+    'scenery-concrete':5,'curb':6,'edge-paint':7};
+  const style=wet?1:styles[mesh.name]??(kind===1||kind===3?4:0);
   head.writeUInt32LE(kind|(mesh.isLineSegments?256:0)|(style<<16),8);
   const vertices=new Float32Array(positions.count*copies*10),index=new Uint32Array((indices?.count||0)*copies);
   const matrix=new T.Matrix4(),normalMatrix=new T.Matrix3(),v=new T.Vector3(),axis=new T.Vector3(),color=new T.Color(),instanceColor=new T.Color();
@@ -134,6 +136,13 @@ function bake(id) {
   const road=new T.Mesh(roadGeometry(track,origin),new T.MeshLambertMaterial({color:model.theme.road}));
   road.name='scenery-asphalt';
   const paint=new T.Mesh(drape(edgePaintGeometry(track,origin),origin,ground),new T.MeshBasicMaterial({color:0xdedbd1}));
+  paint.name='edge-paint';
+  for(const [index,geometry] of curbGeometry(model,track,origin,simulation.onRoad).entries()){
+    if(!geometry.getAttribute('position').count)continue;
+    const curb=new T.Mesh(drape(geometry,origin,ground),new T.MeshLambertMaterial({color:model.theme.curbColors[index]}));
+    curb.name='curb';
+    meshGroups.push([curb,2]);
+  }
   meshGroups.push([scenery.group,2],[facilities.group,2],[road,0],[paint,0]);
   if(districts)meshGroups.push([districts.group,2]);
   const packed=[];

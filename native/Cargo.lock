@@ -2999,6 +2999,7 @@ dependencies = [
  "chrono",
  "circuit-core",
  "flate2",
+ "image",
  "pollster",
  "rfd",
  "rquickjs",

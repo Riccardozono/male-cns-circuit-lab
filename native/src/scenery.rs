@@ -24,6 +24,11 @@ pub(crate) type TrackMaterial = ExtendedMaterial<StandardMaterial, SurfaceDetail
 
 #[derive(Asset, AsBindGroup, Reflect, Clone, Debug)]
 pub(crate) struct SurfaceDetail {
+    #[texture(101)]
+    #[sampler(102)]
+    pub pigment: Handle<Image>,
+    #[texture(103)]
+    pub relief: Handle<Image>,
     #[uniform(100)]
     pub style: u32,
     #[uniform(100)]
@@ -132,4 +137,139 @@ fn read_vector<const N: usize>(input: &mut &[u8]) -> io::Result<[f32; N]> {
         *value = take_f32(input)?;
     }
     Ok(values)
+}
+
+// Keep one set of maps per surface across circuit changes. Normal XY and
+// roughness share a linear texture so only two fetches are needed per pixel.
+type Maps = (Handle<Image>, Handle<Image>);
+#[derive(Resource)]
+pub(crate) struct Materials([Maps; 4]);
+
+impl Materials {
+    pub fn for_style(&self, style: u32) -> Maps {
+        self.0[match style {
+            2 | 7 => 0,
+            3 => 1,
+            5 | 6 => 2,
+            _ => 3,
+        }]
+        .clone()
+    }
+}
+
+impl FromWorld for Materials {
+    fn from_world(world: &mut World) -> Self {
+        let mut images = world.resource_mut::<Assets<Image>>();
+        macro_rules! maps {
+            ($id:literal) => {
+                load_maps(
+                    &mut images,
+                    include_bytes!(concat!("../materials/", $id, "_1K-JPG_Color.jpg")),
+                    include_bytes!(concat!("../materials/", $id, "_1K-JPG_NormalGL.jpg")),
+                    include_bytes!(concat!("../materials/", $id, "_1K-JPG_Roughness.jpg")),
+                )
+            };
+        }
+        Self([
+            maps!("Asphalt009"),
+            maps!("Gravel023"),
+            maps!("Concrete034"),
+            maps!("Grass001"),
+        ])
+    }
+}
+
+fn load_maps(images: &mut Assets<Image>, color: &[u8], normal: &[u8], rough: &[u8]) -> Maps {
+    let decode =
+        |bytes: &[u8]| ::image::load_from_memory(bytes).expect("Invalid embedded material");
+    let pigment = decode(color).into_rgba8();
+    let mut relief = decode(normal).into_rgba8();
+    let rough = decode(rough).into_luma8();
+    assert_eq!(pigment.dimensions(), relief.dimensions());
+    assert_eq!(pigment.dimensions(), rough.dimensions());
+    for (n, r) in relief.pixels_mut().zip(rough.pixels()) {
+        n[2] = r[0];
+    }
+    (images.add(tiled(pigment)), images.add(tiled(relief)))
+}
+
+fn tiled(mut level: ::image::RgbaImage) -> Image {
+    use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let (width, height) = level.dimensions();
+    assert!(width.is_power_of_two() && height.is_power_of_two());
+    let mut image = Image::new_uninit(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_descriptor.mip_level_count = width.max(height).ilog2() + 1;
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        anisotropy_clamp: 8,
+        ..ImageSamplerDescriptor::linear()
+    });
+    let mut bytes = Vec::with_capacity((width * height * 16 / 3) as usize);
+    loop {
+        bytes.extend_from_slice(level.as_raw());
+        let (w, h) = level.dimensions();
+        if w == 1 && h == 1 {
+            break;
+        }
+        level = ::image::imageops::resize(
+            &level,
+            (w / 2).max(1),
+            (h / 2).max(1),
+            ::image::imageops::FilterType::Triangle,
+        );
+    }
+    image.data = Some(bytes);
+    image
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mip_chain_reaches_single_texel() {
+        let map = tiled(::image::RgbaImage::from_pixel(
+            8,
+            8,
+            ::image::Rgba([1, 2, 3, 255]),
+        ));
+        assert_eq!(map.texture_descriptor.mip_level_count, 4);
+        let bytes = map.data.unwrap();
+        assert_eq!(bytes.len(), (64 + 16 + 4 + 1) * 4);
+        assert!(bytes.chunks_exact(4).all(|p| p == [1, 2, 3, 255]));
+    }
+    #[test]
+    fn rectangular_concrete_mips() {
+        let map = tiled(::image::RgbaImage::new(8, 4));
+        assert_eq!(map.texture_descriptor.mip_level_count, 4);
+        assert_eq!(map.data.unwrap().len(), (32 + 8 + 2 + 1) * 4);
+    }
+    #[test]
+    fn circuit_materials() {
+        for id in ["monza", "monaco", "le-mans", "lab"] {
+            let scene = load(id).unwrap();
+            let styles = scene.layers.iter().map(|l| l.style).collect::<Vec<_>>();
+            assert!(
+                styles.contains(&2) && styles.contains(&7),
+                "{id} {styles:?}"
+            );
+            if id != "lab" {
+                assert_eq!(
+                    styles.iter().filter(|s| **s == 6).count(),
+                    2,
+                    "{id} {styles:?}"
+                );
+            }
+        }
+    }
 }

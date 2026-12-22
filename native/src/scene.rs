@@ -331,6 +331,7 @@ pub fn setup(
         },
         Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, -1.0, -0.75, 0.0)),
     ));
+    commands.init_resource::<crate::scenery::Materials>();
     cockpit_model(&mut commands, &mut meshes, &mut materials);
     for id in 0..100 {
         commands.spawn((Agent(id), Transform::default(), Visibility::Hidden));
@@ -368,6 +369,7 @@ pub fn update(
     mut materials: ResMut<Assets<StandardMaterial>>,
     view: Res<TrackView>,
     surfaces: Query<Entity, With<CircuitSurface>>,
+    textures: Res<crate::scenery::Materials>,
     mut track_materials: ResMut<Assets<crate::scenery::TrackMaterial>>,
     mut transforms: ParamSet<(
         Query<
@@ -441,9 +443,12 @@ pub fn update(
                         surface.insert(MeshMaterial3d(mat.clone()));
                     } else {
                         let material = styles.entry(layer.style).or_insert_with(|| {
+                            let (pigment, relief) = textures.for_style(layer.style);
                             track_materials.add(crate::scenery::TrackMaterial {
                                 base: base.clone(),
                                 extension: crate::scenery::SurfaceDetail {
+                                    pigment,
+                                    relief,
                                     style: layer.style,
                                     scale: scenery.scale,
                                 },

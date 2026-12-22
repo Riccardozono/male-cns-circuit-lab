@@ -11,6 +11,10 @@ struct SurfaceStyle {
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> surface: SurfaceStyle;
 
+@group(#{MATERIAL_BIND_GROUP}) @binding(101) var pigment: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(102) var tiles: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(103) var relief: texture_2d<f32>;
+
 fn hash(p: vec2<f32>) -> f32 {
     var v = fract(p.xyx * 0.1031);
     v += vec3(dot(v, v.yzx + 33.33));
@@ -24,14 +28,6 @@ fn noise(p: vec2<f32>) -> f32 {
     let x = mix(hash(cell), hash(cell + vec2(1.0, 0.0)), f.x);
     let y = mix(hash(cell + vec2(0.0, 1.0)), hash(cell + vec2(1.0)), f.x);
     return mix(x, y, f.y);
-}
-
-fn detail(p: vec2<f32>, settings: vec3<f32>) -> f32 {
-    let grain = p * settings.x;
-    let footprint = max(length(dpdx(grain)), length(dpdy(grain)));
-    let fade = 1.0 - smoothstep(0.20, 0.85, footprint);
-    let coarse = noise(p * 0.125) - 0.5;
-    return 1.0 + coarse * settings.z + (noise(grain) - 0.5) * fade * settings.y;
 }
 
 fn seawater(position: vec3<f32>, metres: vec2<f32>) -> vec3<f32> {
@@ -55,17 +51,47 @@ fn seawater(position: vec3<f32>, metres: vec2<f32>) -> vec3<f32> {
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var input = pbr_input_from_standard_material(in, is_front);
     let metres = in.world_position.xz / surface.scale;
-    var settings = vec3(3.0, 0.24, 0.24);
+    // Map in metres, independent of track resolution. Project retaining
+    // walls vertically so the aggregate does not stretch into stripes.
+    var tangent = vec3(1.,0.,0.);
+    var bitangent = vec3(0.,0.,-1.);
+    let normal = input.N;
+    if abs(normal.y) < 0.55 {
+        tangent = normalize(cross(vec3(0.,1.,0.),normal));
+        bitangent = vec3(0.,1.,0.);
+    }
+    let position = in.world_position.xyz / surface.scale;
+    let planar = vec2(dot(position,tangent),-dot(position,bitangent));
+    // Tile size, average source brightness, contrast and bump strength.
+    var params = vec4(3.2,0.28,0.84,0.58);
     switch surface.style {
-        case 1u: { settings = vec3(1.9, 0.21, 0.17); }
-        case 2u: { settings = vec3(24.0, 0.48, 0.14); }
-        case 3u: { settings = vec3(14.0, 0.58, 0.22); }
+        case 2u: { params = vec4(3.6,0.46,1.55,0.74); }
+        case 3u: { params = vec4(1.7,0.84,1.45,0.9); }
+        case 5u: { params = vec4(3.0,0.76,1.4,0.7); }
+        case 6u: { params = vec4(1.2,0.76,1.7,0.64); }
+        case 7u: { params = vec4(3.6,0.46,1.1,0.5); }
         default: {}
     }
-    var grain = detail(metres, settings);
-    if surface.style == 1u {
-        grain += (noise(metres * 0.027) - 0.5) * 0.15;
+    let dims = vec2<f32>(textureDimensions(pigment,0));
+    let uv = planar / params.x * dims.x / dims;
+    let albedo = textureSample(pigment,tiles,uv).rgb;
+    let sample_map = textureSample(relief,tiles,uv).rgb;
+    let luma = dot(albedo,vec3(0.299,0.587,0.114));
+    let distance_m = length(view.world_position-position*surface.scale)/surface.scale;
+    let close = 1.0-smoothstep(42.,260.,distance_m);
+    let response = clamp(1.+(luma-params.y)*params.z,0.46,1.6);
+    let tint = (albedo-vec3(luma))*0.48;
+    var grain = mix(vec3(1.),vec3(response)+tint,close);
+    grain *= 1.+(noise(metres*0.125)-0.5)*0.18;
+    if surface.style == 1u || surface.style == 4u {
+        grain *= 1.+(noise(metres*0.027)-0.5)*0.25;
     }
+    if surface.style == 2u {
+        grain *= vec3(0.74,0.71,0.69);
+    }
+    let bump = (sample_map.rg*2.-1.)*params.w*close;
+    input.N = normalize(normal + bump.x*tangent + bump.y*bitangent);
+    input.material.perceptual_roughness = mix(0.93,clamp(sample_map.b,0.46,1.),close);
     input.material.base_color = vec4(input.material.base_color.rgb * grain, 1.0);
     var color = apply_pbr_lighting(input);
 #ifdef VERTEX_COLORS
