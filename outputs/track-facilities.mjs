@@ -107,11 +107,71 @@ export function createTrackFacilities(track,model,scenery,ground,origin){
       if(p.roof){box(p,0,top+3.12,.1,width+1.4,.20,p.depth+2,colours.roof);box(p,0,top+3.08,front-.65,width+1.4,.38,.24,colours.steel);}
       seatGroups.push({placement:p,parts:seatParts});
     }else if(p.kind==='pit'){
-      const bay=p.width/p.bays;box(p,0,2.3,0,p.width,4.6,p.depth,colours.roof);box(p,0,5.75,1,p.width,2.25,p.depth-3,colours.concrete);
-      box(p,0,5.8,-p.depth/2+1.48,p.width-.8,1.25,.10,colours.glass);box(p,0,7.0,1,p.width+1,.28,p.depth-2,colours.white);
-      box(p,0,4.6,-p.depth/2-.7,p.width+1,.22,2,colours.steel);
-      for(let i=0;i<p.bays;i++){const u=(i-(p.bays-1)/2)*bay;box(p,u,1.85,-p.depth/2-.025,bay-.60,3.6,.10,colours.dark);for(let h=.5;h<3.6;h+=.5)box(p,u,h,-p.depth/2-.10,bay-.78,.07,.06,colours.steel);box(p,u,4.05,-p.depth/2-.12,1.1,.25,.12,i%2?colours.red:colours.glass);}
-      for(let u=-p.width/2;u<=p.width/2;u+=bay)box(p,u,2.35,-p.depth/2-.8,.18,4.7,.18,colours.steel);
+      const bay=p.width/p.bays,front=-p.depth/2,office=front+2.5;
+      // Trim the apron to the unobstructed strip in front of this building.
+      const blocked=facilityExclusionMask(track,scenery);
+      let apron=1.2;
+      for(let distance=1.5;distance<=8;distance+=.5){
+        let clear=true;
+        for(let u=-p.width/2;u<=p.width/2;u+=.5){
+          const q=facilityPoint(p,u*ppm,(front-distance)*ppm);
+          if(blocked(q.x,q.y) || Math.abs(ground.visualHeight(q.x,q.y)-p.groundY/ppm)>.40){
+            clear=false;
+            break;
+          }
+        }
+        if(!clear)break;
+        apron=distance;
+      }
+      box(p,0,-.216,front-apron/2,p.width,.48,apron,0x737576);
+      box(p,0,.033,front-apron+.18,p.width,.016,.12,0xe6c349);
+      box(p,0,2.3,0,p.width,4.6,p.depth,colours.roof);
+      box(p,0,5.75,1,p.width,2.25,p.depth-3,colours.concrete);
+      box(p,0,7.0,.4,p.width+1,.28,p.depth-.6,colours.white);
+      box(p,0,6.8,office-.86,p.width+.8,.22,.21,colours.dark);
+      box(p,0,4.6,front-.65,p.width+1,.22,2,colours.steel);
+      box(p,0,4.34,front-.12,p.width,.22,.16,colours.red);
+      for(const h of [5.06,5.55])box(p,0,h,front-1.42,p.width,.05,.06,colours.steel);
+      for(let i=0;i<p.bays;i++){
+        const u=(i-(p.bays-1)/2)*bay;
+        box(p,u-bay*.48,.033,front-apron/2,.095,.014,apron-.58,colours.white);
+        if(apron>3){
+          for(const side of [-1,1])box(p,u+side*.89,.031,front-apron/2,.26,.01,apron-.5,0x646669);
+          box(p,u,.035,front-apron+.81,bay*.56,.015,.083,colours.white);
+        }
+        // Segmented shutters with inset inspection windows.
+        box(p,u,1.85,front-.025,bay-.60,3.6,.10,0x4c575c);
+        for(let h=.42;h<3.6;h+=.4)box(p,u,h,front-.10,bay-.76,.035,.06,colours.dark);
+        for(let j=0;j<4;j++){
+          const x=u+(j-1.5)*bay/4;
+          box(p,x,1.82,front-.12,bay/4-.44,.32,.055,0x172b37);
+          box(p,x,5.84,office-.045,bay/4-.06,1.53,.1,(i+j)%3?0x395567:0x547180);
+          box(p,x-bay/8,5.84,office-.12,.06,1.62,.16,colours.white);
+          box(p,x,5.12,front-1.42,.045,.92,.05,colours.steel);
+        }
+        box(p,u,6.25,office-.12,bay,.05,.13,colours.steel);
+        box(p,u,4.02,front-.16,1.08,.56,.14,colours.dark);
+        // Garage numbers, facing out towards the pit lane.
+        const digits=String(i+1).padStart(2,'0');
+        const masks=[63,6,91,79,102,109,125,7,127,111];
+        for(let j=0;j<2;j++){
+          const x=u+(.5-j)*.32;
+          const segments=[[0,1],[1,.5],[1,-.5],[0,-1],[-1,-.5],[-1,.5],[0,0]];
+          segments.forEach(([a,b],k)=>{
+            if(masks[digits[j]] & (1<<k))
+              box(p,x-a*.10,4.02+b*.19,front-.24,a ? .035 : .21,a ? .18 : .035,.033,colours.white);
+          });
+        }
+        if(i%3===0){
+          box(p,u,7.71,2.4,3.2,1.16,2.6,colours.concrete);
+          for(let j=0;j<5;j++)box(p,u,7.37+j*.17,1.09,2.76,.08,.08,colours.dark);
+          box(p,u,8.34,2.4,3.36,.1,2.76,colours.white);
+        }
+      }
+      for(let u=-p.width/2;u<=p.width/2+.01;u+=bay){
+        box(p,u,2.35,front-.8,.18,4.7,.18,colours.steel);
+        box(p,u,5.8,office-.32,.16,2.26,.66,colours.white);
+      }
     }else if(p.kind==='cabin'){
       box(p,0,1.3,0,3.6,2.6,3.6,colours.white);box(p,0,1.85,-1.82,2.9,1.0,.07,colours.glass);box(p,0,2.7,0,4.1,.18,4.1,colours.steel);box(p,1.82,1.85,0,.07,1,2.9,colours.glass);
       beam(p,[-2,0,0],[-2,4.2,0],.08);box(p,-2,4.12,0,.4,.16,.24,colours.white);

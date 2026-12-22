@@ -43,6 +43,11 @@ pub fn run(smoke: Option<PathBuf>, profile: V3Profile, initial_save: Option<Path
         include_bytes!("track_surface.wgsl").as_slice(),
     );
     registry.insert_asset(
+        PathBuf::from("cockpit.glb"),
+        Path::new("cockpit.glb"),
+        include_bytes!(concat!(env!("OUT_DIR"), "/cockpit.glb")).as_slice(),
+    );
+    registry.insert_asset(
         PathBuf::from("porsche.glb"),
         Path::new("porsche.glb"),
         include_bytes!("../../outputs/assets/porsche-992-gt3-r-lod.glb").as_slice(),
@@ -117,7 +122,7 @@ pub fn run(smoke: Option<PathBuf>, profile: V3Profile, initial_save: Option<Path
                 advance,
                 (sync_observed_car, sample_atlas).chain(),
                 sample_inspection,
-                scene::setup_fleet,
+                (scene::setup_fleet, scene::bind_mirrors).chain(),
                 scene::view_input,
                 scene::decorate,
                 scene::update,

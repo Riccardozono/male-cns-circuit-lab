@@ -40,3 +40,14 @@ I conteggi, le trasformazioni, l'origine della livrea e gli SHA-256 sono registr
 Si tratta di un modello visivo di terzi; non è un CAD ufficiale Porsche e non
 certifica dimensioni o omologazione. L'adattamento visivo non modifica la fisica,
 le collisioni, i sensori, il grafo neurale o il calcolo delle ricompense.
+
+## Abitacolo nativo
+
+La visuale in prima persona usa una seconda elaborazione del modello fornito
+da MattDoesBlender, con la stessa licenza **CC BY-NC-SA 4.0**. Durante la
+compilazione `native/bake-cockpit.mjs` estrae scocca, porte, reti, interni
+ad alta risoluzione e volante, adatta i materiali e rimappa gli specchi.
+Il file derivato `cockpit.glb` conserva i metadati originali ed entra
+nell'eseguibile. Il codice in `native/src/cockpit.rs` sovrappone gli strumenti
+della simulazione e usa una sola vista posteriore per i tre specchi.
+Posizione del pilota, finiture e campo visivo sono stime grafiche.

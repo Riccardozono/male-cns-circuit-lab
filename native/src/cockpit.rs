@@ -1,5 +1,32 @@
 use super::{Car, Cockpit, SteeringWheel};
-use bevy::prelude::*;
+use bevy::{
+    camera::{RenderTarget, visibility::RenderLayers},
+    gltf::GltfMaterialName,
+    prelude::*,
+    render::render_resource::TextureFormat,
+};
+
+#[derive(Component)]
+pub(crate) struct RearCamera;
+
+#[derive(Resource)]
+pub(crate) struct Mirror(Handle<StandardMaterial>);
+
+// Mirror surfaces are visible only to the driver. Keeping them off the
+// rear camera's layers prevents a texture read/write feedback loop.
+pub fn bind_mirrors(
+    mut commands: Commands,
+    mirror: Res<Mirror>,
+    surfaces: Query<(Entity, &GltfMaterialName), Added<GltfMaterialName>>,
+) {
+    for (entity, name) in &surfaces {
+        if name.0 == "CockpitRearView" {
+            commands
+                .entity(entity)
+                .insert((MeshMaterial3d(mirror.0.clone()), RenderLayers::layer(4)));
+        }
+    }
+}
 
 #[derive(Component)]
 pub(crate) enum Instrument {
@@ -34,13 +61,46 @@ impl Instrument {
 }
 
 pub(super) fn cockpit_model(
+    assets: &AssetServer,
+    images: &mut Assets<Image>,
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
 ) {
-    // All parts share a unit mesh. Local +X is forward and +Z is driver's right.
+    let target = images.add(Image::new_target_texture(
+        768,
+        144,
+        TextureFormat::Rgba8Unorm,
+        Some(TextureFormat::Rgba8UnormSrgb),
+    ));
+    commands.spawn((
+        RearCamera,
+        Camera3d::default(),
+        Camera {
+            order: -2,
+            is_active: false,
+            clear_color: Color::srgb(0.64, 0.76, 0.85).into(),
+            ..default()
+        },
+        Projection::Perspective(PerspectiveProjection {
+            fov: 29_f32.to_radians(),
+            near: 0.15,
+            far: 550.,
+            ..default()
+        }),
+        Msaa::Off,
+        RenderTarget::Image(target.clone().into()),
+        RenderLayers::from_layers(&[0, 1]),
+    ));
+    commands.insert_resource(Mirror(materials.add(StandardMaterial {
+        base_color_texture: Some(target),
+        base_color: Color::srgb(0.81, 0.88, 0.93),
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    })));
+    // Local +X is forward and +Z is driver's right.
     let cube = meshes.add(Cuboid::default());
-    let cylinder = meshes.add(Cylinder::new(1., 1.));
     let mut paint = |r, g, b| {
         materials.add(StandardMaterial {
             base_color: Color::srgb_u8(r, g, b),
@@ -49,13 +109,10 @@ pub(super) fn cockpit_model(
         })
     };
     let black = paint(9, 12, 16);
-    let suede = paint(26, 31, 37);
     let rim = paint(42, 49, 56);
-    let metal = paint(97, 108, 116);
     let amber = paint(255, 185, 37);
     let red = paint(243, 56, 47);
     let green = paint(51, 227, 150);
-    let blue = paint(38, 165, 246);
     let white = paint(231, 249, 255);
     let part = |color: &Handle<StandardMaterial>, x, y, z, dx, dy, dz| {
         (
@@ -64,144 +121,92 @@ pub(super) fn cockpit_model(
             Transform::from_xyz(x, y, z).with_scale(Vec3::new(dx, dy, dz)),
         )
     };
-    let knob = |color: &Handle<StandardMaterial>, x, y, z, r| {
-        (
-            Mesh3d(cylinder.clone()),
-            MeshMaterial3d(color.clone()),
-            Transform::from_xyz(x, y, z)
-                .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))
-                .with_scale(Vec3::new(r, 0.009, r)),
+    let assembly = |id| {
+        SceneRoot(
+            assets.load(bevy::gltf::GltfAssetLabel::Scene(id).from_asset("embedded://cockpit.glb")),
         )
     };
     commands
         .spawn((Cockpit, Transform::default(), Visibility::Hidden))
-        .with_children(|p| {
-            // Dashboard with recessed fascia, windshield seals and inclined A-pillars.
-            p.spawn(part(&suede, 0.75, 0.613, 0., 0.46, 0.23, 1.82));
-            p.spawn(part(&rim, 0.72, 0.732, 0., 0.39, 0.009, 1.81));
-            p.spawn(part(&black, 0.94, 0.75, 0., 0.06, 0.04, 1.84));
-            p.spawn(part(&black, 0.515, 0.63, 0., 0.016, 0.112, 1.82));
-            p.spawn(part(&metal, 0.511, 0.709, 0., 0.022, 0.004, 1.82));
-            for side in [-1., 1.] {
-                for (color, x, w) in [(&black, 0.585, 0.067), (&suede, 0.54, 0.037)] {
-                    let (m, c, t) = part(color, x, 1.04, side * 0.875, w, 1.06, w);
-                    p.spawn((m, c, t.with_rotation(Quat::from_rotation_z(0.78))));
-                }
-                p.spawn(part(&black, 0.53, 0.72, side * 0.851, 0.93, 0.07, 0.12));
-            }
-            // Door lining below the sill prevents a view through the chassis.
-            for side in [-1., 1.] {
-                p.spawn(part(&suede, 0.12, 0.435, side * 0.865, 1.86, 0.51, 0.084));
-                p.spawn(part(&rim, 0.12, 0.66, side * 0.814, 1.86, 0.012, 0.028));
-            }
-            for z in [-0.686, 0.07, 0.26, 0.67] {
-                p.spawn(part(&rim, 0.501, 0.633, z, 0.012, 0.081, 0.157));
-                p.spawn(part(&black, 0.493, 0.633, z, 0.008, 0.071, 0.144));
-                for i in -2..=2 {
-                    p.spawn(part(
-                        &suede,
-                        0.487,
-                        0.633 + i as f32 * 0.013,
-                        z,
-                        0.012,
-                        0.005,
-                        0.141,
-                    ));
-                }
-            }
-            // Fixed binnacle stays readable when steering.
-            p.spawn(part(&suede, 0.72, 0.811, -0.32, 0.16, 0.18, 0.357));
-            p.spawn(part(&black, 0.681, 0.904, -0.32, 0.172, 0.012, 0.37));
-            p.spawn(part(&rim, 0.637, 0.822, -0.32, 0.008, 0.139, 0.322));
-            p.spawn(part(&black, 0.63, 0.822, -0.32, 0.008, 0.132, 0.315));
-            p.spawn(part(&rim, 0.624, 0.807, -0.284, 0.002, 0.085, 0.003));
-            for i in 0..13 {
-                let z = -0.452 + i as f32 * 0.022;
-                p.spawn(part(&rim, 0.624, 0.869, z, 0.002, 0.012, 0.018));
-                let color = if i < 6 {
-                    &green
-                } else if i < 10 {
-                    &amber
-                } else {
-                    &red
-                };
-                p.spawn((
-                    Instrument::Shift(i),
-                    part(color, 0.62, 0.869, z, 0.003, 0.012, 0.018),
-                ));
-            }
-            for (i, z) in [-0.432, -0.378, -0.324, -0.224].into_iter().enumerate() {
-                let unit = if i == 3 { 0.041 } else { 0.033 };
-                let ink = if i == 3 { &amber } else { &white };
-                for (bit, (u, v)) in [
-                    (0., 1.),
-                    (0.5, 0.5),
-                    (0.5, -0.5),
-                    (0., -1.),
-                    (-0.5, -0.5),
-                    (-0.5, 0.5),
-                    (0., 0.),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let (h, w) = if u == 0. { (0.16, 0.93) } else { (0.88, 0.16) };
-                    p.spawn((
-                        Instrument::Digit(i, 1 << bit),
-                        part(
-                            ink,
-                            0.621,
-                            0.807 + unit * v,
-                            z + unit * u,
-                            0.003,
-                            h * unit,
-                            w * unit,
-                        ),
-                    ));
-                }
-            }
-            p.spawn((
+        .with_children(|cabin| {
+            cabin.spawn(assembly(0));
+            // Diffuse daylight from the windshield. Local range keeps the
+            // fill on the driver controls, including when parked in shade.
+            cabin.spawn((
+                PointLight {
+                    color: Color::srgb(0.86, 0.92, 1.0),
+                    intensity: 1300.,
+                    range: 1.2,
+                    radius: 0.24,
+                    ..default()
+                },
+                Transform::from_xyz(-0.15, 1.06, -0.22),
+            ));
+            cabin.spawn((
                 SteeringWheel,
-                Transform::from_xyz(0.39, 0.705, -0.32),
-                Visibility::Inherited,
-            ))
-            .with_children(|w| {
-                w.spawn(part(&black, 0., 0., 0., 0.035, 0.161, 0.293));
-                w.spawn(part(&rim, -0.019, 0., 0., 0.008, 0.147, 0.269));
-                w.spawn(part(&suede, -0.025, 0., 0., 0.007, 0.137, 0.257));
-                w.spawn(part(&black, 0., 0.102, 0., 0.039, 0.033, 0.255));
-                w.spawn(part(&amber, -0.002, 0.103, 0., 0.043, 0.034, 0.014));
-                for side in [-1., 1.] {
-                    let z = side * 0.145;
-                    w.spawn(part(&metal, 0.052, 0.03, z * 0.78, 0.01, 0.121, 0.042));
-                    w.spawn((
-                        Mesh3d(meshes.add(Capsule3d::new(0.027, 0.137))),
-                        MeshMaterial3d(black.clone()),
-                        Transform::from_xyz(0., 0., z),
-                    ));
-                    for sign in [-1., 1.] {
-                        let (m, c, t) = part(&black, 0., sign * 0.092, z * 0.9, 0.041, 0.036, 0.06);
-                        w.spawn((
-                            m,
-                            c,
-                            t.with_rotation(Quat::from_rotation_x(side * sign * 0.56)),
+                Transform::from_xyz(0.197, 0.723, -0.306),
+                assembly(1),
+            ));
+            // Fit the live display inside the original instrument housing.
+            cabin
+                .spawn((
+                    Transform::from_xyz(
+                        0.564 - 0.63 * 0.68,
+                        0.795 - 0.822 * 0.68,
+                        -0.306 + 0.32 * 0.68,
+                    )
+                    .with_scale(Vec3::splat(0.68)),
+                    Visibility::Inherited,
+                ))
+                .with_children(|p| {
+                    p.spawn(part(&black, 0.63, 0.822, -0.32, 0.008, 0.132, 0.315));
+                    p.spawn(part(&rim, 0.624, 0.807, -0.284, 0.002, 0.085, 0.003));
+                    for i in 0..13 {
+                        let z = -0.452 + i as f32 * 0.022;
+                        p.spawn(part(&rim, 0.624, 0.869, z, 0.002, 0.012, 0.018));
+                        let color = if i < 6 {
+                            &green
+                        } else if i < 10 {
+                            &amber
+                        } else {
+                            &red
+                        };
+                        p.spawn((
+                            Instrument::Shift(i),
+                            part(color, 0.62, 0.869, z, 0.003, 0.012, 0.018),
                         ));
                     }
-                    for (j, ink) in [if side < 0. { &red } else { &blue }, &amber, &green]
+                    for (i, z) in [-0.432, -0.378, -0.324, -0.224].into_iter().enumerate() {
+                        let unit = if i == 3 { 0.041 } else { 0.033 };
+                        let ink = if i == 3 { &amber } else { &white };
+                        for (bit, (u, v)) in [
+                            (0., 1.),
+                            (0.5, 0.5),
+                            (0.5, -0.5),
+                            (0., -1.),
+                            (-0.5, -0.5),
+                            (-0.5, 0.5),
+                            (0., 0.),
+                        ]
                         .into_iter()
                         .enumerate()
-                    {
-                        let y = 0.052 - j as f32 * 0.032;
-                        w.spawn(knob(&black, -0.032, y, z * 0.73, 0.015));
-                        w.spawn(knob(ink, -0.04, y, z * 0.73, 0.01));
+                        {
+                            let (h, w) = if u == 0. { (0.16, 0.93) } else { (0.88, 0.16) };
+                            p.spawn((
+                                Instrument::Digit(i, 1 << bit),
+                                part(
+                                    ink,
+                                    0.621,
+                                    0.807 + unit * v,
+                                    z + unit * u,
+                                    0.003,
+                                    h * unit,
+                                    w * unit,
+                                ),
+                            ));
+                        }
                     }
-                    w.spawn(knob(&black, -0.035, 0.023, z * 0.42, 0.024));
-                    w.spawn(knob(&metal, -0.042, 0.023, z * 0.42, 0.017));
-                    w.spawn(part(&white, -0.049, 0.034, z * 0.42, 0.006, 0.014, 0.004));
-                }
-                w.spawn(knob(&black, -0.035, 0., 0., 0.038));
-                w.spawn(knob(&amber, -0.042, 0., 0., 0.02));
-            });
+                });
         });
 }
 

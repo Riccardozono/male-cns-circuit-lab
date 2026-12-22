@@ -67,7 +67,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     switch surface.style {
         case 2u: { params = vec4(3.6,0.46,1.55,0.74); }
         case 3u: { params = vec4(1.7,0.84,1.45,0.9); }
-        case 5u: { params = vec4(3.0,0.76,1.4,0.7); }
+        case 5u, 8u, 9u: { params = vec4(3.0,0.76,1.4,0.7); }
         case 6u: { params = vec4(1.2,0.76,1.7,0.64); }
         case 7u: { params = vec4(3.6,0.46,1.1,0.5); }
         default: {}
@@ -93,38 +93,89 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     input.N = normalize(normal + bump.x*tangent + bump.y*bitangent);
     input.material.perceptual_roughness = mix(0.93,clamp(sample_map.b,0.46,1.),close);
     input.material.base_color = vec4(input.material.base_color.rgb * grain, 1.0);
+    if surface.style == 9u {
+        // Tile courses and seams gradually merge into the roof pigment.
+        let tile = planar * vec2(5.,3.2);
+        let fade = 1.-smoothstep(.19,.62,max(fwidth(tile.x),fwidth(tile.y)));
+        let ridges = cos(tile.x*6.28318);
+        let horizontal = smoothstep(.83,1.,fract(tile.y));
+        input.material.base_color *= vec4(vec3(1.+fade*(.135*ridges-.35*horizontal)),1.);
+        input.N = normalize(input.N + tangent*.18*fade*sin(tile.x*6.28318));
+    }
 #ifdef VERTEX_UVS_A
-    // Only the road carries circuit coordinates. Filter paint edges against
-    // the screen footprint to avoid flicker at grazing angles.
-    let road = in.uv;
-    let aa = clamp(fwidth(road)*0.55,vec2(0.005),vec2(0.6));
-    let lane = road.x - (noise(metres*0.018)-0.5)*1.6;
-    let rubber = noise(vec2(lane*13.,dot(metres,vec2(0.11,0.07))));
-    let tyres = 1.-smoothstep(0.08,0.41+aa.x,abs(abs(lane)-0.84));
-    let wear = (1.-smoothstep(0.8,2.95,abs(lane)))*0.18 + tyres*rubber*0.29;
-    var asphalt = input.material.base_color.rgb * (1.-wear*close);
-    input.material.perceptual_roughness = mix(input.material.perceptual_roughness,0.61,wear*close);
+    if surface.style == 8u {
+        // UVs in window bays / floors, aligned with the mesh terraces.
+        let cell = floor(in.uv);
+        let q = fract(in.uv);
+        let variant = hash(vec2(floor(in.uv.x/64.),.71));
+        let seed = hash(cell);
+        let edge = clamp(max(fwidth(in.uv.x),fwidth(in.uv.y))*.52,.001,.36);
+        let width = .209 + .074*variant;
+        let door = cell.y == 0. && (cell.x % 64. == 1. || seed > .86);
+        let x = abs(q.x-.5);
+        let bottom = select(.246,.009,door);
+        let dist = max(x-width,max(bottom-q.y,q.y-.837));
+        let opening = 1.-smoothstep(-edge,edge,dist);
+        let frame = 1.-smoothstep(.024-edge,.024+edge,dist);
+        let sill = 1.-smoothstep(-edge,edge,max(x-width-.041,abs(q.y-bottom+.014)-.023));
+        let crossbar = min(x-.009,abs(q.y-.655)-.011);
+        let rail = 1.-smoothstep(-edge,edge,crossbar);
+        let plaster = input.material.base_color.rgb;
+        let trim = mix(vec3(.096,.115,.122),vec3(.76,.71,.61),smoothstep(.28,.65,variant));
+        // Upper sky reflection, interior tint and a variable roller blind.
+        let look = normalize(view.world_position-in.world_position.xyz);
+        let sheen = pow(1.-clamp(abs(dot(look,normal)),0.,1.),3.);
+        let sky = smoothstep(-.45,.64,q.y-.3-look.y+seed*.12);
+        var pane = mix(vec3(.016,.033,.05),vec3(.15,.26,.34),sky)*(.54+seed*.75);
+        pane += vec3(.24,.31,.38)*sheen;
+        let blind = smoothstep(.4+seed*.86-edge,.4+seed*.86+edge,q.y);
+        pane = mix(pane,vec3(.47,.415,.325)*(.92+.08*cos(q.y*154.)),blind);
+        pane *= .54+.46*smoothstep(-.071,0.,.77-q.y);
+        let jamb = smoothstep(.016,.075,dist);
+        var wall = plaster*(.84+.16*jamb)*(.77+.23*smoothstep(0.,.12,1.-q.y));
+        let plinth = 1.-smoothstep(.07,.105,in.uv.y);
+        wall *= 1.-plinth*.32;
+        wall = mix(wall,trim,frame);
+        wall = mix(wall,mix(pane,trim,rail),opening);
+        wall = mix(wall,vec3(.63,.59,.52),sill);
+        let detail = (1.-smoothstep(.067,.27,edge))*select(0.,1.,in.uv.x>.5);
+        input.material.base_color = vec4(mix(plaster*.8,wall,detail),1.);
+        let glass = opening*(1.-rail)*(1.-blind)*detail;
+        input.N = normalize(mix(input.N,normal,glass));
+        input.material.perceptual_roughness = mix(.87,.22,glass);
+    } else {
+        // Only the road carries circuit coordinates. Filter paint edges against
+        // the screen footprint to avoid flicker at grazing angles.
+        let road = in.uv;
+        let aa = clamp(fwidth(road)*0.55,vec2(0.005),vec2(0.6));
+        let lane = road.x - (noise(metres*0.018)-0.5)*1.6;
+        let rubber = noise(vec2(lane*13.,dot(metres,vec2(0.11,0.07))));
+        let tyres = 1.-smoothstep(0.08,0.41+aa.x,abs(abs(lane)-0.84));
+        let wear = (1.-smoothstep(0.8,2.95,abs(lane)))*0.18 + tyres*rubber*0.29;
+        var asphalt = input.material.base_color.rgb * (1.-wear*close);
+        input.material.perceptual_roughness = mix(input.material.perceptual_roughness,0.61,wear*close);
 
-    // Staggered grid boxes with an open rear and a yellow stopping mark.
-    let offset = select(0.,8.,road.x>0.);
-    let grid = -road.y-5.-offset;
-    let gap = fract((grid+1.)/16.)*16.-1.;
-    let dx = abs(abs(road.x)-2.5);
-    let box = max(dx-1.36,max(-gap,gap-4.9));
-    let stripe = min(abs(dx-1.31)-0.055,abs(gap-0.05)-0.055);
-    let edge = max(aa.x,aa.y);
-    let active_grid = select(0.,1.,grid > -1. && grid < 151.);
-    let white = (1.-smoothstep(-edge,edge,max(box,stripe)))*active_grid;
-    let yellow = (1.-smoothstep(-edge,edge,max(dx-0.55,abs(gap+0.33)-0.06)))*active_grid;
-    let opacity = (1.-smoothstep(0.1,0.55,edge))*clamp(0.84+(luma-0.46)*1.6,0.38,1.);
-    asphalt = mix(asphalt,vec3(0.72,0.72,0.67),white*opacity);
-    asphalt = mix(asphalt,vec3(0.91,0.54,0.03),yellow*opacity);
+        // Staggered grid boxes with an open rear and a yellow stopping mark.
+        let offset = select(0.,8.,road.x>0.);
+        let grid = -road.y-5.-offset;
+        let gap = fract((grid+1.)/16.)*16.-1.;
+        let dx = abs(abs(road.x)-2.5);
+        let box = max(dx-1.36,max(-gap,gap-4.9));
+        let stripe = min(abs(dx-1.31)-0.055,abs(gap-0.05)-0.055);
+        let edge = max(aa.x,aa.y);
+        let active_grid = select(0.,1.,grid > -1. && grid < 151.);
+        let white = (1.-smoothstep(-edge,edge,max(box,stripe)))*active_grid;
+        let yellow = (1.-smoothstep(-edge,edge,max(dx-0.55,abs(gap+0.33)-0.06)))*active_grid;
+        let opacity = (1.-smoothstep(0.1,0.55,edge))*clamp(0.84+(luma-0.46)*1.6,0.38,1.);
+        asphalt = mix(asphalt,vec3(0.72,0.72,0.67),white*opacity);
+        asphalt = mix(asphalt,vec3(0.91,0.54,0.03),yellow*opacity);
 
-    let finish = 1.-smoothstep(0.45-aa.y,0.45+aa.y,abs(road.y));
-    let parity = sin(road.x*5.236)*sin(road.y*6.981);
-    let checks = smoothstep(-edge*4.,edge*4.,parity);
-    let paint = mix(vec3(0.016),vec3(0.82,0.81,0.76),checks);
-    input.material.base_color = vec4(mix(asphalt,paint,finish*clamp(0.91+luma-0.46,0.6,1.)),1.);
+        let finish = 1.-smoothstep(0.45-aa.y,0.45+aa.y,abs(road.y));
+        let parity = sin(road.x*5.236)*sin(road.y*6.981);
+        let checks = smoothstep(-edge*4.,edge*4.,parity);
+        let paint = mix(vec3(0.016),vec3(0.82,0.81,0.76),checks);
+        input.material.base_color = vec4(mix(asphalt,paint,finish*clamp(0.91+luma-0.46,0.6,1.)),1.);
+    }
 #endif
     var color = apply_pbr_lighting(input);
 #ifdef VERTEX_COLORS

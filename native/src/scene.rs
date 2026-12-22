@@ -286,6 +286,7 @@ pub fn decorate(
 pub fn setup(
     mut commands: Commands,
     assets: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut gizmo_config: ResMut<GizmoConfigStore>,
@@ -341,7 +342,13 @@ pub fn setup(
         Transform::default().looking_to(Vec3::new(0.43, -0.67, -0.49), Vec3::Y),
     ));
     commands.init_resource::<crate::scenery::Materials>();
-    cockpit_model(&mut commands, &mut meshes, &mut materials);
+    cockpit_model(
+        &assets,
+        &mut images,
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+    );
     for id in 0..100 {
         commands.spawn((Agent(id), Transform::default(), Visibility::Hidden));
     }
@@ -350,6 +357,7 @@ pub fn setup(
 #[path = "cockpit.rs"]
 mod cockpit;
 use cockpit::cockpit_model;
+pub(crate) use cockpit::{RearCamera, bind_mirrors};
 
 fn point(car: &Car, origin: Vec3) -> Vec3 {
     Vec3::new(
@@ -395,6 +403,7 @@ pub fn update(
         Query<(&mut Transform, &mut Visibility), With<Cockpit>>,
         Query<&mut Transform, With<SteeringWheel>>,
         Query<(&cockpit::Instrument, &mut Visibility)>,
+        Query<(&mut Transform, &mut Camera, &mut RenderLayers), With<cockpit::RearCamera>>,
     )>,
     mut lods: Query<
         (&Name, &mut Visibility),
@@ -519,6 +528,21 @@ pub fn update(
             }
         }
     }
+    if let Ok((mut pose, mut camera, mut layers)) = transforms.p6().single_mut() {
+        camera.is_active = cockpit && matches!(session.page, Page::Session | Page::Split);
+        if camera.is_active {
+            let body = car_transform(car, origin, 0.);
+            *pose = Transform::from_translation(body.transform_point(Vec3::new(-2.51, 1.10, 0.)))
+                .looking_to(
+                    body.rotation * Vec3::new(-1., -0.058, 0.),
+                    body.rotation * Vec3::Y,
+                );
+            layers.set_if_neq(RenderLayers::from_layers(&[
+                0,
+                if session.details { 1 } else { 3 },
+            ]));
+        }
+    }
     let zoom = session.zoom.max(0.5);
     let landmark = session.landmark.and_then(|i| track.landmarks.get(i));
     let focus = landmark.map(|point| Vec3::from_array(point.point) - origin);
@@ -556,8 +580,8 @@ pub fn update(
         ),
         CameraMode::Cockpit => {
             let pose = car_transform(car, origin, 0.0);
-            let eye = pose.transform_point(Vec3::new(-0.09, 1.09, -0.32));
-            let pitch = view.pitch - 0.125;
+            let eye = pose.transform_point(Vec3::new(-0.245, 1.005, -0.306));
+            let pitch = view.pitch - 0.16;
             let look = pose.rotation
                 * Vec3::new(
                     view.yaw.cos() * pitch.cos(),
@@ -581,6 +605,7 @@ pub fn update(
                 RenderLayers::from_layers(&[0, 3])
             }
         };
+        let next = if cockpit { next.with(4) } else { next };
         if *layers != next {
             *layers = next;
         }
@@ -1041,6 +1066,25 @@ pub fn verify_window(
             smoke.step = 22;
         }
         22 if !session.busy && session.setup.population == 4 => {
+            session
+                .smoke_action
+                .push(Action::SetCamera(CameraMode::Overview));
+            smoke.step = 27;
+        }
+        27 if session.camera == CameraMode::Overview => {
+            session.landmark = session
+                .track
+                .as_ref()
+                .and_then(|t| t.landmarks.iter().position(|l| l.label.starts_with("Box")));
+            assert!(session.landmark.is_some(), "Monza pit building");
+            smoke.phase = Instant::now();
+            smoke.step = 28;
+        }
+        28 if smoke.phase.elapsed().as_millis() > 900 => {
+            capture(&mut commands, "native-pits");
+            smoke.step = 29;
+        }
+        29 if ready("native-pits") => {
             session.smoke_action.push(Action::SetCircuit(1));
             session
                 .smoke_action
@@ -1058,11 +1102,43 @@ pub fn verify_window(
             smoke.step = 24;
         }
         24 if ready("native-monaco-coast") => {
+            session.landmark = session.track.as_ref().and_then(|t| {
+                t.landmarks
+                    .iter()
+                    .position(|l| l.label.contains("Edifici OSM"))
+            });
+            assert!(session.landmark.is_some(), "Monaco OSM");
+            smoke.phase = Instant::now();
+            smoke.step = 25;
+        }
+        25 if smoke.phase.elapsed().as_millis() > 1300 => {
+            capture(&mut commands, "native-buildings");
+            smoke.step = 26;
+        }
+        26 if ready("native-buildings") => {
+            session.smoke_action.push(Action::SetCircuit(2));
+            smoke.step = 30;
+        }
+        30 if !session.busy && session.setup.circuit == "le-mans" && !scenery.is_empty() => {
+            session.landmark = session.track.as_ref().and_then(|t| {
+                t.landmarks
+                    .iter()
+                    .position(|l| l.label.contains("Edifici OSM"))
+            });
+            assert!(session.landmark.is_some(), "Le Mans OSM");
+            smoke.phase = Instant::now();
+            smoke.step = 31;
+        }
+        31 if smoke.phase.elapsed().as_millis() > 1400 => {
+            capture(&mut commands, "native-le-mans");
+            smoke.step = 32;
+        }
+        32 if ready("native-le-mans") => {
             let (elapsed, speed, progress, wall) = smoke.motion.unwrap();
             let report = serde_json::json!({
                 "passed":true,"cars":99,"elapsed":elapsed,"leaderKmh":speed,
                 "leaderMeters":progress,"wallSecondsAfterAssetReady":wall,"comparisonPreservedSession":true,"liveAtlas":true,"atlasFollowsSelectionAfterFreeze":true,"comparisonCaptionPreserved":true,"atlasSignedEdges":true,
-                "screens":["native-scene.png","native-split.png","native-compare.png","native-map-dark.png","native-follow.png","native-cockpit.png","native-menu.png","native-monaco-coast.png"],
+                "screens":["native-scene.png","native-split.png","native-compare.png","native-map-dark.png","native-follow.png","native-cockpit.png","native-menu.png","native-monaco-coast.png","native-buildings.png","native-pits.png","native-le-mans.png"],
                 "testedPopulationValues":[17,99],"diagnostics":["off","straight"],"diagnosticEvolutionBlocked":true,"diagnosticSaveBlocked":true,"comparisonFocusedLimitPreserved":true,"comparisonOrderedNumberInput":true,
                 "backend":format!("{:?}",adapter.backend),"adapter":adapter.name,
             });

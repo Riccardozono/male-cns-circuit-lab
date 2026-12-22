@@ -11,7 +11,7 @@ use bevy::{
 };
 
 use crate::{
-    scene::CameraRig,
+    scene::{CameraRig, RearCamera},
     window::{CameraMode, Session},
 };
 
@@ -65,13 +65,27 @@ pub fn camera(
     sky: Res<Daylight>,
     session: Res<Session>,
     camera: Query<(Entity, Has<Skybox>), With<CameraRig>>,
+    rear: Query<Entity, (With<RearCamera>, Without<Skybox>)>,
     mut lights: Query<&mut DirectionalLight>,
 ) {
     let Ok((entity, enabled)) = camera.single() else {
         return;
     };
     // Keep shadow passes out of the map and kilometre-scale overview.
-    let shadows = matches!(session.camera, CameraMode::Follow | CameraMode::Cockpit);
+    let close_landmark = session
+        .landmark
+        .and_then(|i| session.track.as_ref()?.landmarks.get(i))
+        .and_then(|p| p.distance)
+        .is_some_and(|distance| distance < 180.);
+    let shadows = matches!(session.camera, CameraMode::Follow | CameraMode::Cockpit)
+        || (session.camera == CameraMode::Overview && close_landmark);
+    for id in &rear {
+        commands.entity(id).insert(Skybox {
+            image: sky.0.clone(),
+            brightness: Exposure::default().exposure().recip(),
+            ..default()
+        });
+    }
     for mut light in &mut lights {
         if light.shadows_enabled != shadows {
             light.shadows_enabled = shadows;

@@ -6,6 +6,9 @@ fn main() {
     }
     for source in [
         "bake-scene.mjs",
+        "bake-cockpit.mjs",
+        "architecture.mjs",
+        "../outputs/assets/porsche-992-gt3-r-supplied.glb",
         "../outputs/data",
         "../outputs/simulation.js",
         "../outputs/terrain.js",

@@ -1,4 +1,6 @@
 // Compile-time conversion only. The .exe reads its embedded mesh data offline.
+import './bake-cockpit.mjs';
+import {detailDistrict} from './architecture.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {gzipSync} from 'node:zlib';
@@ -94,7 +96,7 @@ function encodeMesh(mesh, kind) {
   head.writeUInt32LE(positions.count*copies,0);
   head.writeUInt32LE((indices?.count||0)*copies,4);
   const styles={'scenery-asphalt':2,'scenery-shoulder':2,'scenery-gravel':3,
-    'scenery-concrete':5,'curb':6,'edge-paint':7};
+    'scenery-concrete':5,'curb':6,'edge-paint':7,'facades':8,'rooftops':9};
   const style=wet?1:styles[mesh.name]??(kind===1||kind===3?4:0);
   head.writeUInt32LE(kind|(mesh.isLineSegments?256:0)|(style<<16),8);
   const vertices=new Float32Array(positions.count*copies*10),index=new Uint32Array((indices?.count||0)*copies);
@@ -114,7 +116,7 @@ function encodeMesh(mesh, kind) {
     if(indices)for(let i=0;i<indices.count;i++)index[n*indices.count+i]=n*positions.count+indices.getX(i);
   }
   const chunks=[head,Buffer.from(vertices.buffer)];
-  if(kind===0 && style===2)chunks.push(Buffer.from(geometry.getAttribute('uv').array.buffer));
+  if((kind===0 && style===2) || style===8)chunks.push(Buffer.from(geometry.getAttribute('uv').array.buffer));
   return [...chunks,Buffer.from(index.buffer)];
 }
 
@@ -158,11 +160,14 @@ function decorations(track, id, model, scenery, floor, terrain, origin, faciliti
   }
   const landmarks = facilities.focuses.map(p=>({label:p.label,
     point:[p.x,p.groundY+p.height*.35,p.y], scene_only:true,
-    distance:Math.max(65,p.width*1.45,p.depth*3)*ppm, yaw:p.yaw+Math.PI,pitch:.42}));
-  const district = districts?.plan.placements[0];
+    distance:(p.kind==='pit'?Math.max(34,p.width*.47):Math.max(65,p.width*1.45,p.depth*3))*ppm,
+    yaw:p.yaw+Math.PI+(p.kind==='pit' ? .39 : 0),pitch:p.kind==='pit' ? .19 : .42}));
+  const house = id==='le-mans' && districts?.plan.placements.find(p=>p.corners.length===4 && p.height<=10 &&
+    p.radius>6 && p.radius<10 && floor.distanceAt(p.x,p.y)<80);
+  const district = house || (districts?.plan.placements.find(p=>p.height>14 && p.radius>8 && p.radius<26 && floor.distanceAt(p.x,p.y)<95) ?? districts?.plan.placements[0]);
   if (district) landmarks.unshift({label:'Edifici OSM · dettagli schematici',
     point:[district.x,district.groundY+district.height*.35,district.y],scene_only:true,
-    distance:Math.max(85,district.radius*3),yaw:1.8,pitch:.5});
+    distance:house ? 31 : Math.max(55,district.radius*3),yaw:-.62,pitch:.37});
   const patch = trees.filter(p=>p.woodland).reduce((best,p)=> {
     const start = track.center[0], d=Math.hypot(p.x-start.x,p.y-start.y);
     return !best||d<best.d?{p,d}:best;
@@ -205,7 +210,10 @@ function bake(id) {
     meshGroups.push([curb,2]);
   }
   meshGroups.push([scenery.group,2],[facilities.group,2],[road,0],[paint,0]);
-  if(districts)meshGroups.push([districts.group,2]);
+  if(districts){
+    detailDistrict(districts,floor,origin,id);
+    meshGroups.push([districts.group,2]);
+  }
   const packed=[];
   for(const [group,kind] of meshGroups){
     group.updateMatrixWorld(true);

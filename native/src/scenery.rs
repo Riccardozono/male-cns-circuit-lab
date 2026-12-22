@@ -119,7 +119,7 @@ pub fn load(id: &str) -> io::Result<Scenery> {
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-        if role == 0 && style == 2 {
+        if (role == 0 && style == 2) || style == 8 {
             let uv = (0..size)
                 .map(|_| read_vector::<2>(&mut input))
                 .collect::<io::Result<Vec<_>>>()?;
@@ -156,7 +156,7 @@ impl Materials {
         self.0[match style {
             2 | 7 => 0,
             3 => 1,
-            5 | 6 => 2,
+            5 | 6 | 8 | 9 => 2,
             _ => 3,
         }]
         .clone()
@@ -264,6 +264,17 @@ mod tests {
     fn circuit_materials() {
         for id in ["monza", "monaco", "le-mans", "lab"] {
             let scene = load(id).unwrap();
+            if id != "lab" {
+                let walls = scene.layers.iter().find(|l| l.style == 8).unwrap();
+                let Some(bevy::mesh::VertexAttributeValues::Float32x2(bays)) =
+                    walls.mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+                else {
+                    panic!("Missing facade bays for {id}");
+                };
+                assert!(bays.iter().flatten().all(|v| v.is_finite()));
+                assert!(bays.iter().any(|v| v[1] >= 1.0 && v[0] > 0.0));
+                assert!(scene.layers.iter().any(|l| l.style == 9));
+            }
             let road = scene
                 .layers
                 .iter()
