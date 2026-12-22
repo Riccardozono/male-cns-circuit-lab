@@ -17,6 +17,7 @@ pub struct Layer {
 }
 pub struct Scenery {
     pub layers: Vec<Layer>,
+    pub cover: Image,
     pub scale: f32,
 }
 
@@ -29,6 +30,9 @@ pub(crate) struct SurfaceDetail {
     pub pigment: Handle<Image>,
     #[texture(103)]
     pub relief: Handle<Image>,
+    #[texture(104)]
+    #[sampler(105)]
+    pub cover: Handle<Image>,
     #[uniform(100)]
     pub style: u32,
     #[uniform(100)]
@@ -50,6 +54,7 @@ pub struct Layout {
 #[derive(Deserialize)]
 pub struct Prop {
     pub asset: String,
+    pub shrub: bool,
     pub meshes: [Vec<usize>; 2],
     pub position: [f32; 3],
     pub yaw: f32,
@@ -85,7 +90,7 @@ pub fn load(id: &str) -> io::Result<Scenery> {
     let mut uncompressed = Vec::new();
     GzDecoder::new(bytes).read_to_end(&mut uncompressed)?;
     let mut input = uncompressed.as_slice();
-    if !input.starts_with(b"MLE5") {
+    if !input.starts_with(b"MLE6") {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Dati scena non riconosciuti",
@@ -134,7 +139,36 @@ pub fn load(id: &str) -> io::Result<Scenery> {
         }
         layers.push(Layer { mesh, role, style });
     }
-    Ok(Scenery { layers, scale })
+    use bevy::image::{ImageSampler, ImageSamplerDescriptor};
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let width = take_u32(&mut input)?;
+    let height = take_u32(&mut input)?;
+    if !(1..=8192).contains(&width)
+        || !(1..=8192).contains(&height)
+        || input.len() != (width * height * 2) as usize
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid landscape mask",
+        ));
+    }
+    let mut cover = Image::new(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        input.to_vec(),
+        TextureFormat::Rg8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    cover.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor::linear());
+    Ok(Scenery {
+        layers,
+        scale,
+        cover,
+    })
 }
 
 fn read_vector<const N: usize>(input: &mut &[u8]) -> io::Result<[f32; N]> {
@@ -259,6 +293,40 @@ mod tests {
         let map = tiled(::image::RgbaImage::new(8, 4));
         assert_eq!(map.texture_descriptor.mip_level_count, 4);
         assert_eq!(map.data.unwrap().len(), (32 + 8 + 2 + 1) * 4);
+    }
+    #[test]
+    fn forest_and_verges() {
+        for id in ["monza", "monaco", "le-mans", "lab"] {
+            let layout = layout(id).unwrap();
+            let trees: Vec<_> = layout
+                .props
+                .iter()
+                .filter(|p| matches!(p.asset.as_str(), "tree" | "oak" | "european"))
+                .collect();
+            assert!(trees.iter().all(|p| p.scale.is_finite()
+                && p.scale > 0.
+                && p.position.iter().all(|v| v.is_finite())));
+            assert!(trees.iter().any(|p| p.shrub), "Missing shrubs on {id}");
+            if matches!(id, "monza" | "le-mans") {
+                assert!(trees.len() > 9000, "Missing woodland on {id}");
+            }
+            let scene = load(id).unwrap();
+            let map = scene.cover.data.as_ref().unwrap();
+            assert!(map.chunks_exact(2).any(|p| p[0] > 160));
+            assert!(map.chunks_exact(2).any(|p| p[1] > 235));
+            if id != "lab" {
+                assert!(
+                    map.chunks_exact(2).any(|p| p[1] < 40),
+                    "Missing paving on {id}"
+                );
+            }
+            assert!(
+                scene
+                    .layers
+                    .iter()
+                    .any(|l| l.role == 4 && l.mesh.count_vertices() > 0)
+            );
+        }
     }
     #[test]
     fn circuit_materials() {

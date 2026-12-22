@@ -211,6 +211,7 @@ pub fn decorate(
     decor: Res<Decor>,
     gltfs: Res<Assets<Gltf>>,
     primitives: Res<Assets<GltfMesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     existing: Query<Entity, With<PropMesh>>,
     mut revision: Local<u64>,
 ) {
@@ -245,17 +246,22 @@ pub fn decorate(
     for entity in &existing {
         commands.entity(entity).despawn();
     }
+    let mut foliage = HashMap::new();
     for prop in &layout.props {
         let transform = Transform::from_translation(Vec3::from_array(prop.position))
             .with_rotation(Quat::from_rotation_y(prop.yaw))
             .with_scale(Vec3::splat(prop.scale));
-        let threshold = if matches!(prop.asset.as_str(), "monaco" | "le-mans") {
+        let threshold = if prop.shrub {
+            65.
+        } else if matches!(prop.asset.as_str(), "monaco" | "le-mans") {
             230.
         } else {
             130.
         };
         for (lod, ids) in prop.meshes.iter().enumerate() {
-            let limit = if lod == 0 {
+            let limit = if prop.meshes[1].is_empty() {
+                VisibilityRange::abrupt(0., 18000.)
+            } else if lod == 0 {
                 VisibilityRange::abrupt(0., threshold)
             } else {
                 VisibilityRange::abrupt(threshold, 18000.)
@@ -267,6 +273,20 @@ pub fn decorate(
                 for part in &mesh.primitives {
                     let Some(material) = &part.material else {
                         continue;
+                    };
+                    // A small transmitted skylight term keeps thin leaves from
+                    // turning black on the unlit side of a crossed card.
+                    let material = if matches!(prop.asset.as_str(), "tree" | "european") {
+                        foliage.entry(material.id()).or_insert_with(|| {
+                            let Some(mut leaf) = materials.get(material).cloned() else {
+                                return material.clone();
+                            };
+                            leaf.emissive_texture = leaf.base_color_texture.clone();
+                            leaf.emissive = LinearRgba::rgb(0.39, 0.49, 0.36);
+                            materials.add(leaf)
+                        })
+                    } else {
+                        material
                     };
                     commands.spawn((
                         PropMesh,
@@ -387,6 +407,7 @@ pub fn update(
     view: Res<TrackView>,
     surfaces: Query<Entity, With<CircuitSurface>>,
     textures: Res<crate::scenery::Materials>,
+    mut images: ResMut<Assets<Image>>,
     mut track_materials: ResMut<Assets<crate::scenery::TrackMaterial>>,
     mut transforms: ParamSet<(
         Query<
@@ -445,6 +466,7 @@ pub fn update(
                     ..default()
                 };
                 let mat = materials.add(base.clone());
+                let cover = images.add(scenery.cover);
                 let mut styles = HashMap::new();
                 for layer in scenery.layers {
                     let render_layers = match layer.role {
@@ -457,6 +479,15 @@ pub fn update(
                         Mesh3d(meshes.add(layer.mesh)),
                         render_layers,
                     ));
+                    if layer.role == 4 {
+                        surface.insert((
+                            VisibilityRange {
+                                use_aabb: true,
+                                ..VisibilityRange::abrupt(0., 118.)
+                            },
+                            bevy::light::NotShadowCaster,
+                        ));
+                    }
                     if layer.style == 0 {
                         surface.insert(MeshMaterial3d(mat.clone()));
                     } else {
@@ -467,6 +498,7 @@ pub fn update(
                                 extension: crate::scenery::SurfaceDetail {
                                     pigment,
                                     relief,
+                                    cover: cover.clone(),
                                     style: layer.style,
                                     scale: scenery.scale,
                                 },
@@ -1085,6 +1117,20 @@ pub fn verify_window(
             smoke.step = 29;
         }
         29 if ready("native-pits") => {
+            session.landmark = session.track.as_ref().and_then(|t| {
+                t.landmarks
+                    .iter()
+                    .position(|l| l.label.starts_with("Bosco"))
+            });
+            assert!(session.landmark.is_some(), "Monza woodland");
+            smoke.phase = Instant::now();
+            smoke.step = 33;
+        }
+        33 if smoke.phase.elapsed().as_millis() > 1000 => {
+            capture(&mut commands, "native-forest");
+            smoke.step = 34;
+        }
+        34 if ready("native-forest") => {
             session.smoke_action.push(Action::SetCircuit(1));
             session
                 .smoke_action
@@ -1134,11 +1180,25 @@ pub fn verify_window(
             smoke.step = 32;
         }
         32 if ready("native-le-mans") => {
+            session.landmark = session.track.as_ref().and_then(|t| {
+                t.landmarks
+                    .iter()
+                    .position(|l| l.label.starts_with("Bosco"))
+            });
+            assert!(session.landmark.is_some(), "Le Mans woodland");
+            smoke.phase = Instant::now();
+            smoke.step = 35;
+        }
+        35 if smoke.phase.elapsed().as_millis() > 1000 => {
+            capture(&mut commands, "native-sarthe");
+            smoke.step = 36;
+        }
+        36 if ready("native-sarthe") => {
             let (elapsed, speed, progress, wall) = smoke.motion.unwrap();
             let report = serde_json::json!({
                 "passed":true,"cars":99,"elapsed":elapsed,"leaderKmh":speed,
                 "leaderMeters":progress,"wallSecondsAfterAssetReady":wall,"comparisonPreservedSession":true,"liveAtlas":true,"atlasFollowsSelectionAfterFreeze":true,"comparisonCaptionPreserved":true,"atlasSignedEdges":true,
-                "screens":["native-scene.png","native-split.png","native-compare.png","native-map-dark.png","native-follow.png","native-cockpit.png","native-menu.png","native-monaco-coast.png","native-buildings.png","native-pits.png","native-le-mans.png"],
+                "screens":["native-scene.png","native-split.png","native-compare.png","native-map-dark.png","native-follow.png","native-cockpit.png","native-menu.png","native-monaco-coast.png","native-buildings.png","native-pits.png","native-le-mans.png","native-forest.png","native-sarthe.png"],
                 "testedPopulationValues":[17,99],"diagnostics":["off","straight"],"diagnosticEvolutionBlocked":true,"diagnosticSaveBlocked":true,"comparisonFocusedLimitPreserved":true,"comparisonOrderedNumberInput":true,
                 "backend":format!("{:?}",adapter.backend),"adapter":adapter.name,
             });

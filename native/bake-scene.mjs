@@ -1,5 +1,6 @@
 // Compile-time conversion only. The .exe reads its embedded mesh data offline.
 import './bake-cockpit.mjs';
+import {coverMap,plantScene} from './landscape.mjs';
 import {detailDistrict} from './architecture.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -143,21 +144,19 @@ function decorations(track, id, model, scenery, floor, terrain, origin, faciliti
   const city = variants[id] ? buildingPlan(track, model, scenery.plan, floor, variants[id][0].size, exclusions) : null;
   const plan = vegetationPlan(track, model, scenery.plan, floor, [...exclusions,...city?.placements || []], data);
   const props = [];
-  const place = (asset, index, p) => {
+  const place = (asset, index, p, size, shrub=false) => {
     const group = variants[asset][index % variants[asset].length];
-    const scale = p.radius ? Math.min(p.height,p.radius/(Math.hypot(group.size[0],group.size[2])*.5)) : p.height;
-    props.push({asset, meshes:group.meshes, position:[p.x-origin.x,p.groundY,p.y-origin.y], yaw:p.yaw, scale});
+    const radius = Math.max(group.size[0],group.size[2])*.5;
+    const vegetation = ['oak','european','tree'].includes(asset);
+    const scale = size ?? Math.min(p.height,p.radius/(vegetation ? radius : Math.hypot(group.size[0],group.size[2])*.5));
+    const meshes = group.meshes;
+    // Both LODs in the European pack contain the same 8 triangles.
+    props.push({asset, shrub, meshes:asset==='european'?[meshes[0],[]]:meshes,
+      position:[p.x-origin.x,p.groundY,p.y-origin.y], yaw:p.yaw, scale});
   };
   for (const p of city?.placements || []) place(id,0,p);
-  let original = 0, oak = 0, forest = 0, wood = 0;
-  const trees = plan.plants.filter(p => !p.bush);
-  const step = Math.max(1, Math.ceil(trees.length / 5700));
-  for (const [i,p] of trees.entries()) {
-    if (i % step !== 0) continue;
-    if (!p.woodland) place('tree',original++,p);
-    else if ((wood++ % 3) === 0) place('oak',oak++,p);
-    else place('european',forest++,p);
-  }
+  const {plants,group}=plantScene(track,origin,terrain,scenery,plan,id,place);
+  const trees=plants.filter(p=>!p.bush);
   const landmarks = facilities.focuses.map(p=>({label:p.label,
     point:[p.x,p.groundY+p.height*.35,p.y], scene_only:true,
     distance:(p.kind==='pit'?Math.max(34,p.width*.47):Math.max(65,p.width*1.45,p.depth*3))*ppm,
@@ -168,12 +167,22 @@ function decorations(track, id, model, scenery, floor, terrain, origin, faciliti
   if (district) landmarks.unshift({label:'Edifici OSM · dettagli schematici',
     point:[district.x,district.groundY+district.height*.35,district.y],scene_only:true,
     distance:house ? 31 : Math.max(55,district.radius*3),yaw:-.62,pitch:.37});
-  const patch = trees.filter(p=>p.woodland).reduce((best,p)=> {
-    const start = track.center[0], d=Math.hypot(p.x-start.x,p.y-start.y);
-    return !best||d<best.d?{p,d}:best;
-  },null)?.p;
+  // Prefer a contiguous stand over an isolated tree near the starting grid.
+  const groves=new Map();
+  for(const tree of trees){
+    if(!tree.woodland) continue;
+    const key=Math.floor(tree.x/(75*ppm))+','+Math.floor(tree.y/(75*ppm));
+    if(!groves.has(key)) groves.set(key,[]);
+    groves.get(key).push(tree);
+  }
+  const start=track.center[0];
+  const score=cell=>cell.length/(1+Math.hypot(cell[0].x-start.x,cell[0].y-start.y)/(ppm*8000));
+  const grove=[...groves.values()].sort((a,b)=>score(b)-score(a))[0];
+  const center=grove?.reduce((a,p)=>({x:a.x+p.x/grove.length,y:a.y+p.y/grove.length}),{x:0,y:0});
+  const gap=p=>(p.x-center.x)**2+(p.y-center.y)**2;
+  const patch=grove?.reduce((a,b)=>gap(a)<gap(b)?a:b);
   if (patch) landmarks.unshift({label:'Bosco · alberi Sketchfab',point:[patch.x,patch.groundY+patch.height*.4,patch.y],
-    scene_only:true,distance:75*ppm,yaw:2.3,pitch:.46});
+    scene_only:true,distance:78*ppm,yaw:2.3,pitch:.54});
   if (data && terrain.userData.footprint.length) {
     const pts=terrain.userData.footprint;
     const cx=pts.reduce((n,p)=>n+p.x,0)/pts.length,cy=pts.reduce((n,p)=>n+p.y,0)/pts.length;
@@ -182,7 +191,7 @@ function decorations(track, id, model, scenery, floor, terrain, origin, faciliti
     landmarks.unshift({label:`Paesaggio · fascia ${(data.entry.coverageM || 1000)/1000} km (NASA SRTM)`,
       point:[cx,0,cy],scene_only:true,distance:radius*2.15,yaw:-.5*Math.atan2(2*xy,xx-yy),pitch:.9});
   }
-  return {props, landmarks};
+  return {layout:{props, landmarks},group,cover:coverMap(track,origin,data,plants,[...districts?.plan.placements||[],...city?.placements||[]],id)};
 }
 
 function bake(id) {
@@ -214,6 +223,8 @@ function bake(id) {
     detailDistrict(districts,floor,origin,id);
     meshGroups.push([districts.group,2]);
   }
+  const {layout,group:grass,cover}=decorations(track,id,model,scenery,floor,terrain,origin,facilities,districts,data);
+  meshGroups.push([grass,4]);
   const packed=[];
   for(const [group,kind] of meshGroups){
     group.updateMatrixWorld(true);
@@ -221,10 +232,10 @@ function bake(id) {
       if(object.isMesh||object.isLineSegments){const encoded=encodeMesh(object,kind);if(encoded)packed.push(encoded);}
     });
   }
-  const layout = decorations(track,id,model,scenery,floor,terrain,origin,facilities,districts,data);
+
   fs.writeFileSync(path.join(process.argv[2],id+'.layout.json.gz'),gzipSync(JSON.stringify(layout),{level:3}));
-  const header=Buffer.alloc(12);header.write('MLE5');header.writeUInt32LE(packed.length,4);header.writeFloatLE(ground.ppm,8);
-  const result=gzipSync(Buffer.concat([header,...packed.flat()]),{level:3});
+  const header=Buffer.alloc(12);header.write('MLE6');header.writeUInt32LE(packed.length,4);header.writeFloatLE(ground.ppm,8);
+  const result=gzipSync(Buffer.concat([header,...packed.flat(),cover]),{level:3});
   fs.writeFileSync(path.join(process.argv[2],id+'.mle.gz'),result);
   console.log(id,packed.length+' mesh',layout.props.length+' oggetti',result.length+' byte');
 }

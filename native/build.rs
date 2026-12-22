@@ -8,6 +8,7 @@ fn main() {
         "bake-scene.mjs",
         "bake-cockpit.mjs",
         "architecture.mjs",
+        "landscape.mjs",
         "../outputs/assets/porsche-992-gt3-r-supplied.glb",
         "../outputs/data",
         "../outputs/simulation.js",

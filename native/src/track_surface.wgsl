@@ -14,6 +14,8 @@ struct SurfaceStyle {
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var pigment: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var tiles: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var relief: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(104) var cover_map: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(105) var cover_sampler: sampler;
 
 fn hash(p: vec2<f32>) -> f32 {
     var v = fract(p.xyx * 0.1031);
@@ -93,6 +95,46 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     input.N = normalize(normal + bump.x*tangent + bump.y*bitangent);
     input.material.perceptual_roughness = mix(0.93,clamp(sample_map.b,0.46,1.),close);
     input.material.base_color = vec4(input.material.base_color.rgb * grain, 1.0);
+    if surface.style == 1u || surface.style == 4u {
+        // RG mask follows real mesh coordinates, independent of the camera.
+        let mask_uv = .5 + metres / (2.*vec2<f32>(textureDimensions(cover_map,0)));
+        let cover = textureSample(cover_map,cover_sampler,mask_uv).rg;
+        let meadow = noise(metres*.019 + vec2(noise(metres*.067)*.53));
+        let clump = noise(metres*.24);
+        let zone = smoothstep(.18,.83,meadow*.8+clump*.2);
+        let canopy = cover.x;
+        let edge_mask = (cover.y*255.-128.)/127.;
+        let verge = smoothstep(.1,.79,edge_mask);
+        let fine = 1.-smoothstep(.15,.83,max(length(dpdx(metres)),length(dpdy(metres))));
+        let row = metres.x*.81 + metres.y*.586;
+        let swath = sin(row*.94 + noise(metres*.035)*.48);
+        let mown = 1. + .085*swath*verge*fine;
+        // A second, rotated read avoids obvious repetition on the verges.
+        let rotated = vec2(metres.x*.8-metres.y*.6,metres.x*.6+metres.y*.8);
+        let blades = textureSample(pigment,tiles,rotated*.57).rgb;
+        let variation = clamp(1.+(blades.g-.28)*1.46,.58,1.52);
+        let mottling = mix(1.,variation,close*.8);
+        let dry = smoothstep(.52,.96,zone*.63+clump*.23+.14*luma);
+        var lawn = input.material.base_color.rgb * mix(vec3(.40,.54,.32),vec3(.75,.79,.53),zone);
+        lawn = mix(lawn,lawn*vec3(1.37,1.04,.81),dry);
+        let detail = (noise(metres*1.6)-.5)*fine;
+        lawn *= .92 + (clump-.5)*.37 + detail*.5;
+        let worn = smoothstep(.955,.999,edge_mask+.027*(clump-.5));
+        lawn = mix(lawn,vec3(.18,.123,.064)*grain,worn*.58);
+        let humus = lawn*vec3(.69,.51,.49);
+        lawn = mix(lawn,humus,canopy);
+        let rock = smoothstep(.22,.58,1.-abs(normal.y));
+        lawn = mix(lawn,vec3(.19,.168,.132)*grain,rock);
+        let apron = smoothstep(.25,.55,-edge_mask+.075*(clump-.5));
+        let slabs = abs(fract(metres*.83)-.5);
+        let joint = (1.-smoothstep(.0,.038,min(slabs.x,slabs.y)))*fine;
+        let paving = vec3(.245,.224,.19)*grain*(1.-joint*.28);
+        let soil = mix(lawn*mown*mottling,paving,apron);
+        input.material.base_color = vec4(soil,1.);
+        // Diffuse sky fill on the shaded forest floor.
+        input.material.emissive = vec4(soil*vec3(.18,.21,.23),0.);
+        input.material.perceptual_roughness = .96;
+    }
     if surface.style == 9u {
         // Tile courses and seams gradually merge into the roof pigment.
         let tile = planar * vec2(5.,3.2);

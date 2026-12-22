@@ -171,13 +171,16 @@ export function createWorldTerrain(track,ground,data,material){
   });
   geometries.forEach((g,i)=>{const mesh=new T.Mesh(g,materials[i]);mesh.renderOrder=i?-9:-8;group.add(mesh);});
   // PlaneGeometry's diagonal is shared by this sampler and both draw batches.
-  const heightAt=(x,y)=>{
-    const u=clamp((x-origin.x+width/2)/width*nx,0,nx-.000001),v=clamp((y-origin.y+height/2)/height*nz,0,nz-.000001),ix=Math.floor(u),iz=Math.floor(v),fx=u-ix,fz=v-iz,a=iz*(nx+1)+ix,h00=p.getY(a),h10=p.getY(a+1),h01=p.getY(a+nx+1),h11=p.getY(a+nx+2);
+  const sample=(at,x,y)=>{
+    const u=clamp((x-origin.x+width/2)/width*nx,0,nx-.000001),v=clamp((y-origin.y+height/2)/height*nz,0,nz-.000001),ix=Math.floor(u),iz=Math.floor(v),fx=u-ix,fz=v-iz,a=iz*(nx+1)+ix,h00=at(a),h10=at(a+1),h01=at(a+nx+1),h11=at(a+nx+2);
     return fx+fz<=1?h00+(h10-h00)*fx+(h01-h00)*fz:h11+(h01-h11)*(1-fx)+(h10-h11)*(1-fz);
   };
+  const elevation=i=>p.getY(i), wetness=i=>waterMask[i];
+  const heightAt=(x,y)=>sample(elevation,x,y);
+  const waterAt=(x,y)=>sample(wetness,x,y);
   const footprint=[];
   // Fit what the requested 1 km band actually draws, not the blank fade margin.
   for(let i=0;i<p.count;i+=7)if(distances[i]<=radius)footprint.push({x:p.getX(i)+origin.x,y:p.getZ(i)+origin.y,height:p.getY(i)});
-  group.userData={heightAt,distanceAt,data,footprint,landCover:cover,info:{revision:data.manifest.revision,source:'NASA SRTMGL1 v003',coverageM:radius,sampleSpacingM:spacing,landCoverAreas:cover.areas.length,estimatedRegistration:true,rmseM:data.entry.registration.rmseM,blendM:[120,300],verticalScale:1,sourceAbsoluteRangeM:data.entry.grid.absoluteRangeM,renderedRangeM:[min,max],vertices:geometries[1].attributes.position.count,triangles:(near.length+far.length)/3,drawCalls:2,coastalBackdropEstimated:coastalCircuit,physicalSurfaceUnchanged:true},dispose(){for(const g of geometries)g.dispose();base.dispose();for(const m of materials)m.dispose();group.removeFromParent();}};
+  group.userData={heightAt,waterAt,distanceAt,data,footprint,landCover:cover,info:{revision:data.manifest.revision,source:'NASA SRTMGL1 v003',coverageM:radius,sampleSpacingM:spacing,landCoverAreas:cover.areas.length,estimatedRegistration:true,rmseM:data.entry.registration.rmseM,blendM:[120,300],verticalScale:1,sourceAbsoluteRangeM:data.entry.grid.absoluteRangeM,renderedRangeM:[min,max],vertices:geometries[1].attributes.position.count,triangles:(near.length+far.length)/3,drawCalls:2,coastalBackdropEstimated:coastalCircuit,physicalSurfaceUnchanged:true},dispose(){for(const g of geometries)g.dispose();base.dispose();for(const m of materials)m.dispose();group.removeFromParent();}};
   return group;
 }
