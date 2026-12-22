@@ -287,12 +287,6 @@
   globalThis.nativeTrack = circuit;
   globalThis.nativeSnapshot = snapshot;
   globalThis.nativeMutation = value => { sim.mutation = value; };
-  globalThis.nativeEvolve = () => {
-    if (sim.mode !== 'connectome') throw Error('Evoluzione non disponibile durante la diagnostica.');
-    sim.evolve();
-    gpuReset = true;
-    return snapshot();
-  };
   globalThis.nativeCurrentSimulation = () => sim;
   globalThis.nativePrepareRestore = (modelId, circuitId) =>
     new FlySim.Simulation(source(modelId), { modelId, circuitId, circuits, population: 1 });

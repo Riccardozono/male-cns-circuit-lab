@@ -36,8 +36,11 @@ async function main() {
   const savePath = path.join(directory, 'probe.malecns-save');
   const report = [];
   try {
-    const evolution = process.argv.includes('--evolution');
-    const cases = evolution ? [
+    const practice = process.argv.includes('--practice');
+    const evolution = practice || process.argv.includes('--evolution');
+    const cases = practice ? [
+      ['v3', 'monza', 4, 5400], ['v3', 'lab', 4, 5400],
+    ] : evolution ? [
       ['v2', 'monza', 4, 1080], ['v3', 'lab', 4, 1080],
       ['v4', 'monza', 4, 540], ['v5', 'le-mans', 4, 540],
     ] : [
@@ -48,13 +51,13 @@ async function main() {
       const sim = new simulation.Simulation(sources[modelId], {modelId, circuitId, circuits, population, seed: 7717});
       const begin = performance.now();
       let ticks = 0;
-      while (ticks < minimumTicks || (evolution && sim.generation === 1 && ticks < 3600)) {
+      while (ticks < minimumTicks || (practice && sim.generation < 4 && ticks < 24000) || (evolution && sim.generation === 1 && ticks < 3600)) {
         sim.tick();
         ticks++;
       }
       const referenceSeconds = (performance.now() - begin) / 1000;
       const text = execFileSync(executable, ['--probe', modelId, circuitId, population, ticks, savePath], {
-        encoding: 'utf8', timeout: 180_000, windowsHide: true,
+        encoding: 'utf8', timeout: practice ? 420_000 : 180_000, windowsHide: true,
       });
       const native = JSON.parse(text);
       const frame = native.snapshot;
@@ -98,6 +101,7 @@ async function main() {
       assert.equal(saved.payload.workers[0].state.population, population);
       assert.equal(native.roundtrip, true);
       const trained = saved.payload.workers[0].state;
+      if (practice) assert.ok(sim.generation >= 4, 'V3: servono almeno tre generazioni nello stesso batch');
       if (evolution) {
         assert.ok(sim.generation > 1, `${modelId} ${circuitId}: nessuna generazione conclusa`);
         assert.equal(trained.rngState, sim.random.getState());

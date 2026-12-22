@@ -4,7 +4,7 @@ Build di sviluppo della 5.7.1 per Windows x64. Il portable gira offline senza El
 
 ## Motore Rust
 
-La libreria `native/core` esegue geometria, altimetria, 11 sensori visivi, 17 ingressi fisici, dinamica della Porsche, ricompense, generazione pseudocasuale e propagazione neurale densa e sparsa. Il modulo Rust `learning` codifica i sensori e traduce le attività neurali in sterzo, gas e freno. Calcola le variazioni speculari dei pesi, l'ampiezza dell'esplorazione e l'aggiornamento della distribuzione. La selezione delle famiglie e il passaggio fra generazioni richiedono ancora lo stato condiviso con QuickJS. Il core si compila autonomamente con Serde. Per verificare la libreria dalla radice del progetto:
+La libreria `native/core` esegue geometria, altimetria, 11 sensori visivi, 17 ingressi fisici, dinamica della Porsche, ricompense, generazione pseudocasuale e propagazione neurale densa e sparsa. Il modulo Rust `learning` codifica i sensori e traduce le attività neurali in sterzo, gas e freno. Calcola le variazioni speculari dei pesi, l'ampiezza dell'esplorazione e l'aggiornamento della distribuzione. Per V3 il core Rust conserva i contesti neurali in movimento e decide quando acquisire uno stato di pratica. Il cambio manuale e quello automatico trasferiscono questi contesti ai genitori prima della riproduzione. La selezione delle famiglie e il passaggio fra generazioni richiedono ancora lo stato condiviso con QuickJS. Il core si compila autonomamente con Serde. Per verificare la libreria dalla radice del progetto:
 
 ```powershell
 cargo test --manifest-path native/Cargo.toml -p circuit-core --locked
@@ -45,9 +45,10 @@ Servono un toolchain Rust per Windows x64, un compilatore C per compilare QuickJ
 cargo build --locked --manifest-path native/Cargo.toml
 node native/verify-parity.cjs native/target/debug/male-cns-native.exe
 node native/verify-parity.cjs native/target/debug/male-cns-native.exe --evolution
+node native/verify-parity.cjs native/target/debug/male-cns-native.exe --practice
 cargo test --locked --manifest-path native/Cargo.toml --no-default-features
 node native/verify-runtime.cjs native/target/debug/male-cns-native.exe
 native/target/debug/male-cns-native.exe --smoke .impeccable/review/native-smoke
 ```
 
-I test deterministici confrontano posizioni, velocità, comandi neurali, punteggio, progressione e salvataggi. La modalità `--evolution` controlla anche gli aggiornamenti dell’ottimizzatore e i genomi dopo il cambio di generazione. La verifica runtime copre il ripristino multiworker, la GPU e il fallback a CPU. La prova Windows controlla l’avvio, il movimento a Monza, la lettura dell’atlante, l’isolamento del confronto e il cambio di camera.
+I test deterministici confrontano posizioni, velocità, comandi neurali, punteggio, progressione e salvataggi. La modalità `--evolution` controlla anche gli aggiornamenti dell’ottimizzatore e i genomi dopo il cambio di generazione. La verifica `--practice` confronta V3 su Monza e Laboratorio con almeno 5.400 passi consecutivi per pista e tre generazioni concluse entro 24.000 passi. La verifica runtime copre il ripristino multiworker, la GPU e il fallback a CPU. La prova Windows controlla l’avvio, il movimento a Monza, la lettura dell’atlante, l’isolamento del confronto e il cambio di camera.

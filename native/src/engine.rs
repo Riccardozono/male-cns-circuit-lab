@@ -247,6 +247,7 @@ pub struct Engine {
     context: Context,
     _runtime: Runtime,
     trial: crate::trial::Shared,
+    experiences: std::cell::RefCell<Vec<circuit_core::practice::Experience>>,
 }
 
 fn stringify<'js, T: DeserializeOwned>(ctx: &Ctx<'js>, value: Object<'js>) -> Result<T> {
@@ -411,6 +412,7 @@ impl Engine {
             context,
             _runtime: runtime,
             trial,
+            experiences: Default::default(),
         })
     }
 
@@ -444,6 +446,7 @@ impl Engine {
                 .map_err(|error| error.to_string().into())
         })?;
         self.trial.take();
+        self.experiences.borrow_mut().clear();
         Ok(())
     }
 
@@ -491,6 +494,7 @@ impl Engine {
             )
         })?;
         self.trial.take();
+        self.experiences.borrow_mut().clear();
         Ok((track, self.snapshot()?))
     }
 
@@ -534,9 +538,14 @@ impl Engine {
         }
         let frame = self.context.with(|ctx| {
             decode(
-                crate::tick::advance(ctx.clone(), ticks, self.trial.borrow_mut().as_mut())
-                    .catch(&ctx)
-                    .map_err(|err| err.to_string())?,
+                crate::tick::advance(
+                    ctx.clone(),
+                    ticks,
+                    self.trial.borrow_mut().as_mut(),
+                    &mut self.experiences.borrow_mut(),
+                )
+                .catch(&ctx)
+                .map_err(|err| err.to_string())?,
             )
         })?;
         Ok(self.track_progress(frame))
@@ -596,8 +605,11 @@ impl Engine {
 
     pub fn evolve(&self) -> Result<Frame> {
         self.context.with(|ctx| {
-            let apply: Function = ctx.globals().get("nativeEvolve")?;
-            decode(apply.call(()).catch(&ctx).map_err(|e| e.to_string())?)
+            decode(
+                crate::tick::evolve(ctx.clone(), &mut self.experiences.borrow_mut())
+                    .catch(&ctx)
+                    .map_err(|e| e.to_string())?,
+            )
         })
     }
 
@@ -742,6 +754,7 @@ impl Engine {
             Ok(())
         })?;
         self.trial.take();
+        self.experiences.borrow_mut().clear();
         Ok(Setup {
             model: model.into(),
             circuit: circuit.into(),
@@ -846,5 +859,35 @@ fn mirrored_trials_reuse_draws_and_preserve_exploration_schedule() -> Result<()>
         )
     })?;
     assert!(matches);
+    Ok(())
+}
+
+#[test]
+fn manual_reproduction_transfers_v3_history_once() -> Result<()> {
+    let engine = Engine::new()?;
+    let setup = Setup {
+        model: "v3".into(),
+        circuit: "monza".into(),
+        population: 4,
+        ..Setup::default()
+    };
+    engine.start(&setup)?;
+    // Monza seed 7717: the reference first crosses 2 m/s after tick 120.
+    engine.advance(120)?;
+    assert!(engine.experiences.borrow().iter().all(|e| e.empty()));
+    let frame = engine.advance(240)?;
+    assert!(engine.experiences.borrow().iter().any(|e| !e.empty()));
+    engine.context.with(|ctx| {
+        ctx.eval::<(), _>(
+            "globalThis.parentsBefore = nativeCurrentSimulation().cars.map(c=>c.brain); void 0",
+        )
+    })?;
+    let next = engine.evolve()?;
+    assert_eq!(next.generation, frame.generation + 1);
+    assert!(engine.experiences.borrow().is_empty());
+    assert!(engine.context.with(|ctx|ctx.eval::<bool,_>("parentsBefore[1].policyExperience.samples === 22 && parentsBefore[1].policyExperience.centres.length > 0"))?);
+    engine.advance(60)?;
+    engine.start(&setup)?;
+    assert!(engine.experiences.borrow().is_empty());
     Ok(())
 }

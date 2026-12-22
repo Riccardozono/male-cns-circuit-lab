@@ -1,13 +1,19 @@
 //! Worker-local clock. A control sample is held across physical steps.
 //! The last tick must reach the two-lap judge before evolution replaces the cars.
 use crate::trial::Tracker;
+use circuit_core::practice::{Experience, Practice};
 use rquickjs::{Array, Ctx, Function, Object, Result, Value, function::This};
 
 fn slice<'js>(value: Object<'js>) -> Result<Value<'js>> {
     value.get::<_, Function>("slice")?.call((This(value),))
 }
 
-pub fn advance<'js>(ctx: Ctx<'js>, count: u32, mut trial: Option<&mut Tracker>) -> Result<String> {
+pub fn advance<'js>(
+    ctx: Ctx<'js>,
+    count: u32,
+    mut trial: Option<&mut Tracker>,
+    experiences: &mut Vec<Experience>,
+) -> Result<String> {
     let globals = ctx.globals();
     let sim: Object = globals
         .get::<_, Function>("nativeCurrentSimulation")?
@@ -46,14 +52,8 @@ pub fn advance<'js>(ctx: Ctx<'js>, count: u32, mut trial: Option<&mut Tracker>) 
     let width: f64 = track.get("halfWidth")?;
     let step: Function = api.get("neuralStep")?;
     let external: Function = api.get("neuralStateStep")?;
-    let remember: Function = globals
-        .get::<_, Object>("MaleCNSLearning")?
-        .get("rememberActivity")?;
     let drive: Function = api.get("drive")?;
-    let should_capture: Function = api.get("shouldCapturePracticeSnapshot")?;
     let capture: Function = api.get("capturePracticeState")?;
-    let practice = Object::new(ctx.clone())?;
-    practice.set("pixelsPerMeter", scale)?;
     let mut remaining = count;
     while remaining > 0
         && sim.get::<_, bool>("running")?
@@ -70,13 +70,20 @@ pub fn advance<'js>(ctx: Ctx<'js>, count: u32, mut trial: Option<&mut Tracker>) 
                 sim.get::<_, String>("rewardRevision")?.as_str(),
                 "progress-7-moving-pace" | "progress-8-pace-recovery-margin"
             );
-        if v3 && !full {
-            practice.set("stagnation", sim.get::<_, u32>("stagnation")?)?;
-            practice.set(
-                "frontierProgress",
-                sim.get::<_, Object>("safeLearningFrontier")?
-                    .get::<_, f64>("progress")?,
-            )?;
+
+        let practice = if v3 && !full {
+            Some(Practice {
+                stagnation: sim.get("stagnation")?,
+                frontier: sim
+                    .get::<_, Object>("safeLearningFrontier")?
+                    .get("progress")?,
+                scale: scale.max(1e-9),
+            })
+        } else {
+            None
+        };
+        if v3 {
+            experiences.resize_with(cars.len(), Experience::default);
         }
         while remaining > 0 {
             remaining -= 1;
@@ -90,7 +97,7 @@ pub fn advance<'js>(ctx: Ctx<'js>, count: u32, mut trial: Option<&mut Tracker>) 
             elapsed += dt;
             sim.set("elapsed", elapsed)?;
             let mut alive = false;
-            for entry in cars.iter::<Object>() {
+            for (index, entry) in cars.iter::<Object>().enumerate() {
                 let car = entry?;
                 if !car.get::<_, bool>("alive")? {
                     continue;
@@ -134,7 +141,11 @@ pub fn advance<'js>(ctx: Ctx<'js>, count: u32, mut trial: Option<&mut Tracker>) 
                     }
                     car.set("slowOutputs", outputs)?;
                     if v3 && genome.get::<_, Value>("policyWeights")?.is_object() {
-                        remember.call::<_, ()>((brain.clone(), speed))?;
+                        if let Some(features) =
+                            brain.get::<_, Option<rquickjs::TypedArray<f64>>>("policyFeatures")?
+                        {
+                            experiences[index].remember(speed, unsafe { features.as_slice() });
+                        }
                     }
                     if learning
                         && !full
@@ -162,7 +173,9 @@ pub fn advance<'js>(ctx: Ctx<'js>, count: u32, mut trial: Option<&mut Tracker>) 
                     car.set("practiceNextControlPhase", (ticks + 1) % interval)?;
                     car.set("practiceControlInterval", interval)?;
                 }
-                if v3 && !full && should_capture.call::<_, bool>((car.clone(), practice.clone()))? {
+                if let Some(policy) = &practice
+                    && should_capture(policy, &car)?
+                {
                     let state: Object = capture.call((car.clone(),))?;
                     state.set("bestProgress", car.get::<_, f64>("bestProgress")?)?;
                     car.set("practiceState", state)?;
@@ -190,8 +203,7 @@ pub fn advance<'js>(ctx: Ctx<'js>, count: u32, mut trial: Option<&mut Tracker>) 
             };
             if !alive {
                 if connected && decoder.is_none() {
-                    sim.get::<_, Function>("evolve")?
-                        .call::<_, ()>((This(sim.clone()),))?;
+                    reproduce(&ctx, &sim, &cars, experiences)?;
                     reset.call::<_, ()>(())?;
                 } else {
                     sim.set("running", false)?;
@@ -203,5 +215,70 @@ pub fn advance<'js>(ctx: Ctx<'js>, count: u32, mut trial: Option<&mut Tracker>) 
             }
         }
     }
+    globals.get::<_, Function>("nativeSnapshot")?.call(())
+}
+
+fn should_capture(policy: &Practice, car: &Object<'_>) -> Result<bool> {
+    let progress = car.get("bestProgress")?;
+    if !policy.eligible(progress) || !car.get::<_, bool>("alive")? {
+        return Ok(false);
+    }
+    let speed = car.get::<_, Object>("vehicle")?.get("speedMps")?;
+    let outputs: Array = car.get("outputs")?;
+    let saved = if let Some(state) = car.get::<_, Option<Object>>("practiceState")? {
+        Some((
+            state
+                .get::<_, Option<f64>>("bestProgress")?
+                .unwrap_or(f64::NEG_INFINITY),
+            state.get::<_, Object>("vehicle")?.get("speedMps")?,
+        ))
+    } else {
+        None
+    };
+    Ok(policy.capture(progress, speed, saved, outputs.get(1)?, outputs.get(2)?))
+}
+
+fn reproduce<'js>(
+    ctx: &Ctx<'js>,
+    sim: &Object<'js>,
+    cars: &Array<'js>,
+    experiences: &mut Vec<Experience>,
+) -> Result<()> {
+    // Only reproduction consumes this training history. Keep it
+    // local to the worker across batches until the final tick.
+    if !experiences.is_empty() {
+        for (entry, experience) in cars.iter::<Object>().zip(experiences.iter()) {
+            if !experience.empty() {
+                let data = serde_json::to_vec(experience).map_err(|_| {
+                    rquickjs::Exception::throw_message(&ctx, "Invalid policy experience")
+                })?;
+                entry?
+                    .get::<_, Object>("brain")?
+                    .set("policyExperience", ctx.json_parse(data)?)?;
+            }
+        }
+    }
+    sim.get::<_, Function>("evolve")?
+        .call::<_, ()>((This(sim.clone()),))?;
+    experiences.clear();
+
+    Ok(())
+}
+
+pub fn evolve(ctx: Ctx<'_>, experiences: &mut Vec<Experience>) -> Result<String> {
+    let globals = ctx.globals();
+    let sim: Object = globals
+        .get::<_, Function>("nativeCurrentSimulation")?
+        .call(())?;
+    if sim.get::<_, String>("mode")? != "connectome" {
+        return Err(rquickjs::Exception::throw_message(
+            &ctx,
+            "Evoluzione non disponibile durante la diagnostica.",
+        ));
+    }
+    reproduce(&ctx, &sim, &sim.get("cars")?, experiences)?;
+    globals
+        .get::<_, Function>("nativeResetBatch")?
+        .call::<_, ()>(())?;
     globals.get::<_, Function>("nativeSnapshot")?.call(())
 }
