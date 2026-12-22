@@ -4,7 +4,7 @@ Build di sviluppo della 5.7.1 per Windows x64. Il portable gira offline senza El
 
 ## Motore Rust
 
-La libreria `native/core` esegue geometria, altimetria, 11 sensori visivi, 17 ingressi fisici, dinamica della Porsche, ricompense, generazione pseudocasuale e propagazione neurale densa e sparsa. Si compila autonomamente con Serde. Per verificare la libreria dalla radice del progetto:
+La libreria `native/core` esegue geometria, altimetria, 11 sensori visivi, 17 ingressi fisici, dinamica della Porsche, ricompense, generazione pseudocasuale e propagazione neurale densa e sparsa. Il modulo Rust `learning` codifica i sensori e traduce le attività neurali in sterzo, gas e freno. Calcola le variazioni speculari dei pesi, l'ampiezza dell'esplorazione e l'aggiornamento della distribuzione. La selezione delle famiglie e il passaggio fra generazioni richiedono ancora lo stato condiviso con QuickJS. Il core si compila autonomamente con Serde. Per verificare la libreria dalla radice del progetto:
 
 ```powershell
 cargo test --manifest-path native/Cargo.toml -p circuit-core --locked

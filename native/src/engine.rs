@@ -404,6 +404,7 @@ impl Engine {
             for source in SOURCES {
                 ctx.eval::<(), _>(*source).catch(&ctx).map_err(|err| err.to_string())?;
             }
+            crate::learning::bind(ctx.clone())?;
             Ok(())
         })?;
         Ok(Self {
@@ -820,5 +821,30 @@ fn automatic_view_keeps_an_exact_tie_but_replaces_a_retired_car() -> Result<()> 
         .context
         .with(|ctx| ctx.eval::<(), _>("grid[2].alive = false; void 0"))?;
     assert_ne!(engine.snapshot()?.leader, 2);
+    Ok(())
+}
+
+#[test]
+fn mirrored_trials_reuse_draws_and_preserve_exploration_schedule() -> Result<()> {
+    let engine = Engine::new()?;
+    let matches = engine.context.with(|ctx| {
+        ctx.eval::<bool, _>(
+            r#"
+ (()=>{
+ const optimizer=new MaleCNSLearning.EvolutionStrategy({learning:{mean:[0,0],scales:[1,1]}});
+ let draws=0;
+ const draw=()=>{draws++;return 0.5;};
+ const first=optimizer.sample(draw);
+ const opposite=optimizer.sample(draw,0.16,0,first);
+ if(draws!==4 || !first.every((v,i)=>v<0 && opposite[i]===-v))return false;
+ optimizer.explore(2);
+ if(optimizer.sigma[0]!==1)return false;
+ optimizer.explore(3);
+ return optimizer.sigma.every(v=>v===1.2);
+ })()
+ "#,
+        )
+    })?;
+    assert!(matches);
     Ok(())
 }

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 pub mod geometry;
+pub mod learning;
 pub mod neural;
 pub mod random;
 pub mod reward;
